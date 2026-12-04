@@ -24,7 +24,8 @@ const heldOut = [nominal,
 let steps=progress.steps||0, iteration=progress.iteration||0, episodes=progress.episodes||0;
 let bestMs=progress.bestMs??null, bestScore=progress.bestScore??null, history=progress.history||[], evaluation=progress.evaluation??null;
 let command, driver, weights, incumbentScore, baseline=progress.baseline;
-let seedsTried=latest?.freeDrive?.seedsTried??false;
+const objectiveVersion=2;
+let seedsTried=latest?.freeDrive?.objectiveVersion===objectiveVersion && latest.freeDrive.seedsTried;
 const began=Date.now();
 parentPort.on('message',msg=>{ if(msg.type==='pause'||msg.type==='stop') command=msg.type; });
 const stats=()=>({steps,iteration,episodes,bestMs,bestScore,evaluation,history,baseline,
@@ -47,7 +48,9 @@ async function race(scenario, candidate, capture=false, demonstrations=null) {
       }
       if(candidate) {
         const base=driver.original(run);
-        driver.apply(run,chooseManeuver(base,run.observation,driveState(env.vehicle),candidate));
+        const state=driveState(env.vehicle);
+        if(env.previousInput.rawDriftHeld) state.heldDriftSteer=env.previousInput.steer;
+        driver.apply(run,chooseManeuver(base,run.observation,state,candidate));
       } else {
         const at=env.courseProgress(), next=driver.gates[gate];
         if(next&&at>=next.start&&at<next.end) driver.segment(run,next,driver.choose(run.observation,gate++));
@@ -56,7 +59,7 @@ async function race(scenario, candidate, capture=false, demonstrations=null) {
       if(env.steps%64===0) await yieldLoop();
     }
     const replay=driver.replay(run);
-    return {result:{...replay.result,...replay.techniques,scenario:scenario.name,intervention},replay};
+    return {result:{...replay.result,...replay.techniques,highSpeedCharge:run.charge,scenario:scenario.name,intervention},replay};
   } finally {
     if(demonstrations) driver.apply=originalApply;
   }
@@ -64,13 +67,13 @@ async function race(scenario, candidate, capture=false, demonstrations=null) {
 
 function score(results) {
   return results.reduce((sum, result)=>sum+(result.completed
-    ? raceScore(result)-.45*result.collisions
+    ? raceScore(result)-.45*result.collisions+3.5*Math.min(6,result.cleanChargeSprays)+.002*Math.min(3000,result.highSpeedCharge)
     : -350+100*result.progress),0)/results.length;
 }
 
 async function save(kind, candidate) {
   atomicJson(path.join(dir,kind+'.json'),{...source,taskId:task.id,config,progress:stats(),
-    freeDrive:{weights:candidate,randomState:random.state,offset:nominal.offset,incumbentScore,seedsTried}});
+    freeDrive:{weights:candidate,randomState:random.state,offset:nominal.offset,incumbentScore,seedsTried,objectiveVersion}});
 }
 
 async function evaluate(candidate) {
@@ -111,17 +114,19 @@ try {
   assertCompatible(source,driver.env.signature);
   const demonstrations=[];
   if(!baseline) {
-    baseline=[];
+    const measured=[];
     for(const scenario of heldOut) {
       const item=await race(scenario,null,false,scenario===nominal?demonstrations:null);
       if(command) break;
       if(scenario!==nominal&&!item.result.intervention) throw new Error('对照未能施加入弯速度和库存变化');
-      baseline.push(item.result);
+      measured.push(item.result);
     }
+    if(measured.length===heldOut.length) baseline=measured;
   }
   if(source.freeDrive) validateFreeDrive(source.freeDrive.weights);
   weights=source.freeDrive?.weights ?? zeroWeights();
-  incumbentScore=source.freeDrive?.incumbentScore ?? null;
+  incumbentScore=source.freeDrive?.objectiveVersion===objectiveVersion ? source.freeDrive.incumbentScore : null;
+  if(!task.pendingEvaluation && incumbentScore===null) bestScore=null;
   if(task.pendingEvaluation) await evaluate(weights);
   else if(!command) {
     if(incumbentScore===null) {

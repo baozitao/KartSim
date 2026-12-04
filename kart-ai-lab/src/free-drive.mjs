@@ -25,7 +25,7 @@ export function chooseManeuver(base, obs, state, weights) {
   const scores = weights.map(row => row.reduce((sum, w, i) => sum + w * features[i], 0));
   if (scores[1] > Math.max(0, scores[0], scores[2]) && state.canBoost)
     return steering(base) < 0 ? 6 : steering(base) > 0 ? 7 : 5;
-  const steer = steering(base) || (Math.abs(obs[10]) > .04 ? Math.sign(obs[10]) : 0);
+  const steer = state.heldDriftSteer || steering(base) || (Math.abs(obs[10]) > .04 ? Math.sign(obs[10]) : 0);
   if (steer && scores[0] > Math.max(0, scores[2]) && (!state.canBoost || scores[0] >= scores[1]))
     return steer < 0 ? 3 : 4;
   if (scores[2] > 0 && (isDrift(base) || isBoost(base)))
