@@ -71,10 +71,10 @@ function renderTrack() {
   $('start-button').title = t.reason || '';
 }
 function renderParents() {
-  const old = $('parent').value;
+  const old = $('parent').value, mode = $('training-mode').value;
   const [referenceId = '', player = '0'] = $('reference').value.split(':');
-  const matches = state.tasks.filter(t => t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
-  $('parent').innerHTML = '<option value="">全新模型 · 路线引导</option>' + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
+  const matches = state.tasks.filter(t => (t.config.trainingMode || '') === mode && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
+  $('parent').innerHTML = (mode ? '<option value="">请选择技巧专项模型</option>' : '<option value="">全新模型 · 路线引导</option>') + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
   if ([...$('parent').options].some(o => o.value === old)) $('parent').value = old;
 }
 function renderMetrics() {
@@ -122,7 +122,7 @@ function renderTasks() {
   const all = state.tasks.filter(t => t.config.trackId === selectedTrack), tasks = all.filter(t => taskFilter === 'all' || (taskFilter === 'running' ? running(t) : !running(t)));
   $('task-count').textContent = all.length; $('tasks-empty').hidden = tasks.length > 0;
   if (!tasks.length) $('tasks-empty').querySelector('strong').textContent = all.length ? '此筛选下暂无任务' : '还没有训练任务';
-  $('tasks-body').innerHTML = tasks.map(t => `<tr data-task="${t.id}" class="${t.id === selectedTask ? 'selected' : ''}"><td><strong>${escape(t.name)}</strong><small>车型 ${t.config.vehicleId} · ${t.config.laps} 圈 · seed ${t.config.seed} · ${rewardLabel(t.config)}</small></td><td><span class="badge ${t.status === 'failed' ? 'failed' : t.status === 'evaluating' ? 'evaluating' : running(t) ? '' : 'muted'}" title="${escape(t.message)}">${labels[t.status] || escape(t.status)}</span>${t.status === 'failed' ? `<small title="${escape(t.message)}">${escape(t.message.slice(0, 25))}</small>` : ''}</td><td>${count(t.steps)} <span style="color:#647d87">/ ${count(t.config.totalSteps)}</span><div class="progress"><i style="width:${Math.min(100, t.steps / t.config.totalSteps * 100)}%"></i></div></td><td class="best-value">${time(t.bestMs)}<small>${t.bestMs == null ? '等待完整完赛' : '网页版模拟成绩'}</small></td><td>${percentage(t.evaluation?.completionRate)}<small>${t.evaluation ? `平均碰撞 ${t.evaluation.collisions.toFixed(1)} 次` : '尚未评估'}</small></td><td><div class="task-actions">${running(t) ? `<button class="button small" data-action="pause" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>暂停</button><button class="button small danger" data-action="stop" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>停止</button>` : '<button class="button small" data-action="resume">接着练</button>'}<button class="button small" data-action="replay" ${!t.hasReplay ? 'disabled' : ''}>查看结果</button><button class="button small" data-action="model" ${!t.hasModel ? 'disabled' : ''}>导出</button></div></td></tr>`).join('');
+  $('tasks-body').innerHTML = tasks.map(t => `<tr data-task="${t.id}" class="${t.id === selectedTask ? 'selected' : ''}"><td><strong>${escape(t.name)}</strong><small>车型 ${t.config.vehicleId} · ${t.config.laps} 圈 · seed ${t.config.seed} · ${t.config.trainingMode ? '技巧专项' : rewardLabel(t.config)}</small></td><td><span class="badge ${t.status === 'failed' ? 'failed' : t.status === 'evaluating' ? 'evaluating' : running(t) ? '' : 'muted'}" title="${escape(t.message)}">${labels[t.status] || escape(t.status)}</span>${t.status === 'failed' ? `<small title="${escape(t.message)}">${escape(t.message.slice(0, 25))}</small>` : ''}</td><td>${count(t.steps)} <span style="color:#647d87">/ ${count(t.config.totalSteps)}</span><div class="progress"><i style="width:${Math.min(100, t.steps / t.config.totalSteps * 100)}%"></i></div></td><td class="best-value">${time(t.bestMs)}<small>${t.bestMs == null ? '等待完整完赛' : '网页版模拟成绩'}</small></td><td>${percentage(t.evaluation?.completionRate)}<small>${t.evaluation ? `平均碰撞 ${t.evaluation.collisions.toFixed(1)} 次` : '尚未评估'}</small></td><td><div class="task-actions">${running(t) ? `<button class="button small" data-action="pause" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>暂停</button><button class="button small danger" data-action="stop" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>停止</button>` : '<button class="button small" data-action="resume">接着练</button>'}<button class="button small" data-action="replay" ${!t.hasReplay ? 'disabled' : ''}>查看结果</button><button class="button small" data-action="model" ${!t.hasModel ? 'disabled' : ''}>导出</button></div></td></tr>`).join('');
 }
 function renderModels() {
   const tasks = state.tasks.filter(t => t.hasModel);
@@ -182,6 +182,7 @@ function chooseTask(id) {
   if (selectedTrack !== task.config.trackId) chooseTrack(task.config.trackId);
   if (changed) { clearReplay(); drawReplay(); }
   selectedTask = id; $('vehicle').value = task.config.vehicleId; $('laps').value = task.config.laps;
+  if (changed) $('training-mode').value = task.config.trainingMode || '';
   render();
   if (changed && task.hasReplay) loadReplay(task, 'latest', { autoplay: false, scroll: false }).catch(e => toast(e.message, true));
 }
@@ -218,6 +219,10 @@ function renderReplayDetails() {
   const task = state?.tasks.find(t => t.id === replayTaskId);
   const phases = { training: '训练采样', evaluation: '整场评估', 'model-run': '模型试跑' };
   $('replay-task-name').textContent = task ? `${task.name} · ${phases[replay?.run?.phase] || (liveMode ? '训练现场' : '历史回放')}${replay?.run ? ` · ${count(replay.run.trainingSteps)} 训练步` : ''}` : '训练完成后，在这里直接查看试跑结果。';
+  const techniques = replay?.techniques;
+  $('technique-result').hidden = !techniques || liveMode;
+  if (techniques) $('technique-result').textContent =
+    `实测 · 回正快拉 ${count(techniques.fastPull)} · 小喷 ${count(techniques.mini)} · 双喷 ${count(techniques.double)} · 连喷 ${count(techniques.chain)} · 集气后喷氮 ${count(techniques.cycles)}`;
   const available = !!trace?.complete && !!trace.samples.length && !liveMode;
   $('actions-json').disabled = !available; $('actions-csv').disabled = !available;
   $('replay-download').disabled = !replayTaskId || liveMode || !replay?.poses?.length;
@@ -326,15 +331,17 @@ $('track-list').addEventListener('click', e => { const b = e.target.closest('[da
 document.querySelectorAll('[data-track-filter]').forEach(b => b.addEventListener('click', () => { trackFilter = b.dataset.trackFilter; document.querySelectorAll('[data-track-filter]').forEach(n => n.classList.toggle('active', n === b)); renderTracks(); }));
 document.querySelectorAll('[data-task-filter]').forEach(b => b.addEventListener('click', () => { taskFilter = b.dataset.taskFilter; document.querySelectorAll('[data-task-filter]').forEach(n => n.classList.toggle('active', n === b)); renderTasks(); }));
 document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => showPage(b.dataset.page)));
-for (const id of ['vehicle', 'laps']) $(id).addEventListener('change', () => { renderParents(); renderMetrics(); });
+for (const id of ['vehicle', 'laps', 'training-mode']) $(id).addEventListener('change', () => { renderParents(); renderMetrics(); });
 $('train-form').addEventListener('submit', e => {
   e.preventDefault(); if (!state || !currentTrack().available) return;
   busy($('start-button'), async () => {
     const [parentId, parentCheckpoint] = $('parent').value.split(':');
+    const trainingMode = $('training-mode').value;
+    if (trainingMode && !parentId) throw new Error('请选择技巧专项的起始模型');
     const [referenceId = '', referencePlayer = '0'] = $('reference').value.split(':');
     const reward = $('reward-mode').value === 'timed' ? timingReward : {};
     const task = await api('/api/tasks', { name: $('task-name').value, parentId, parentCheckpoint,
-      config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), ...reward } });
+      config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), trainingMode, ...reward } });
     updateTask(task); chooseTask(task.id); liveMode = true; $('live-toggle').textContent = '● 实时中'; toast('训练已加入队列');
   }, '创建任务…');
 });

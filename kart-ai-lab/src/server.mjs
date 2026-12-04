@@ -12,6 +12,7 @@ import { catalog, KartEnvironment } from './simulator.mjs';
 import { atomicJson, readJson, taskDir, loadTasks, publicSettings, saveSettings } from './storage.mjs';
 import { callModel, analyzeTask } from './coach.mjs';
 import { importReplay, replayList, replayDir, getReplay, repackReplay, exportSimulationKsv, REPLAY_LIMIT } from './replays.mjs';
+import { TECHNIQUE_MODE, validateTechnique } from './techniques.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
 const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'stopping']);
@@ -20,6 +21,9 @@ const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) 
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
+  if (input.trainingMode && input.trainingMode !== TECHNIQUE_MODE)
+    throw new Error('不支持的训练模式');
+  if (input.trainingMode === TECHNIQUE_MODE) config.trainingMode = TECHNIQUE_MODE;
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
   if (!Number.isFinite(rate) || rate < 0 || rate > 10)
@@ -72,7 +76,9 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        worker = new Worker(new URL(task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs', import.meta.url), { workerData: { task, checkpointFile },
+        const workerFile = task.config.trainingMode === TECHNIQUE_MODE ? './technique-worker.mjs' :
+          task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
+        worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
           execArgv: ['--import', fileURLToPath(new URL('./bootstrap.mjs', import.meta.url))] });
       } catch (e) { patch(task, { status: 'failed', message: e.message }); return; }
@@ -181,9 +187,10 @@ export async function createLabServer(options = {}) {
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
         if (config.referenceId) await KartEnvironment.create(config);
         const parent = {};
+        if (config.trainingMode === TECHNIQUE_MODE && !input.parentId) throw new Error('技巧专项需要选择起始模型');
         if (input.parentId) {
           const source = getTask(input.parentId);
-          for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
+          for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer', 'trainingMode']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
           if (!existsSync(path.join(taskDir(source.id), `${parent.parentCheckpoint}.json`))) throw new Error('来源任务尚未保存这个检查点');
         }
@@ -193,6 +200,7 @@ export async function createLabServer(options = {}) {
         checkQuota();
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
+        if (config.trainingMode === TECHNIQUE_MODE) validateTechnique(checkpoint.technique, config);
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
