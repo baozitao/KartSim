@@ -13,6 +13,7 @@ import { atomicJson, readJson, taskDir, loadTasks, publicSettings, saveSettings 
 import { callModel, analyzeTask } from './coach.mjs';
 import { importReplay, replayList, replayDir, getReplay, repackReplay, exportSimulationKsv, REPLAY_LIMIT } from './replays.mjs';
 import { isTechniqueMode, validateTechnique } from './techniques.mjs';
+import { FREE_DRIVE_MODE, validateFreeDrive } from './free-drive.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
@@ -20,11 +21,13 @@ const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'st
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
 
+const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE;
+
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
-  if (input.trainingMode && !isTechniqueMode(input.trainingMode))
+  if (input.trainingMode && !isSpecialMode(input.trainingMode))
     throw new Error('不支持的训练模式');
-  if (isTechniqueMode(input.trainingMode)) config.trainingMode = input.trainingMode;
+  if (isSpecialMode(input.trainingMode)) config.trainingMode = input.trainingMode;
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
   if (!Number.isFinite(rate) || rate < 0 || rate > 10)
@@ -77,7 +80,7 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        const workerFile = isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
+        const workerFile = task.config.trainingMode === FREE_DRIVE_MODE ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
@@ -188,11 +191,12 @@ export async function createLabServer(options = {}) {
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
         if (config.referenceId) await KartEnvironment.create(config);
         const parent = {};
-        if (isTechniqueMode(config.trainingMode) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
+        if (isSpecialMode(config.trainingMode) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
         if (input.parentId) {
           const source = getTask(input.parentId);
           if (source.config.trainingMode !== config.trainingMode &&
-              !(config.trainingMode === NITRO_MODE && isTechniqueMode(source.config.trainingMode)))
+              !(config.trainingMode === NITRO_MODE && isTechniqueMode(source.config.trainingMode)) &&
+              !(config.trainingMode === FREE_DRIVE_MODE && source.config.trainingMode === NITRO_MODE))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
@@ -204,7 +208,8 @@ export async function createLabServer(options = {}) {
         checkQuota();
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
-        if (isTechniqueMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
+        if (isSpecialMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
+        if (config.trainingMode === FREE_DRIVE_MODE) validateFreeDrive(checkpoint.freeDrive?.weights);
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);

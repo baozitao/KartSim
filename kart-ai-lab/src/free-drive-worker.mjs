@@ -1,0 +1,175 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import path from 'node:path';
+import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { atomicJson, readJson, taskDir } from './storage.mjs';
+import { assertCompatible, Random, summarizeEvaluation } from './policy.mjs';
+import { TechniqueDriver } from './techniques.mjs';
+import { NITRO_MODE, raceScore } from './nitro-cycle.mjs';
+import { alterApproach, chooseManeuver, driveState, drivingFeatures, explorationSeeds, mutateWeights,
+  teachFromSamples, validateFreeDrive, zeroWeights } from './free-drive.mjs';
+
+const { task, checkpointFile } = workerData;
+const config = task.config, dir = taskDir(task.id);
+const source = readJson(checkpointFile);
+const latest = readJson(path.join(dir,'latest.json'),null);
+const progress = latest?.progress ?? task;
+const random = new Random(latest?.freeDrive?.randomState ?? config.seed);
+const nominal = { name:'同起点', offset:source.freeDrive?.offset ?? source.progress?.benchmarkOffset ?? .35 };
+const training = [{name:'训练 · 低速一瓶',offset:-.1,speedScale:.94,stock:1},
+  {name:'训练 · 高速零瓶',offset:.18,speedScale:1.06,stock:0}];
+const heldOut = [nominal,
+  {name:'低速零瓶',offset:.35,speedScale:.88,stock:0},
+  {name:'原速一瓶',offset:.35,speedScale:1,stock:1},
+  {name:'高速两瓶',offset:.35,speedScale:1.12,stock:2}];
+let steps=progress.steps||0, iteration=progress.iteration||0, episodes=progress.episodes||0;
+let bestMs=progress.bestMs??null, bestScore=progress.bestScore??null, history=progress.history||[], evaluation=progress.evaluation??null;
+let command, driver, weights, incumbentScore, baseline=progress.baseline;
+let seedsTried=latest?.freeDrive?.seedsTried??false;
+const began=Date.now();
+parentPort.on('message',msg=>{ if(msg.type==='pause'||msg.type==='stop') command=msg.type; });
+const stats=()=>({steps,iteration,episodes,bestMs,bestScore,evaluation,history,baseline,
+  trainedMs:(progress.trainedMs||0)+(task.pendingEvaluation?0:Date.now()-began)});
+const emit=(status,message)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:driver.env.signature}});
+
+async function race(scenario, candidate, capture=false, demonstrations=null) {
+  const env=driver.env, run=driver.reset(scenario.offset,capture), originalApply=driver.apply;
+  let intervention=null, gate=0;
+  if(demonstrations) driver.apply=(r,action,frames)=>{
+    const base=driver.original(r), state=driveState(env.vehicle);
+    demonstrations.push({features:drivingFeatures(r.observation,base,state),base,action,canBoost:state.canBoost});
+    return originalApply.call(driver,r,action,frames);
+  };
+  try {
+    while(!env.done&&!command) {
+      if(!intervention) {
+        intervention=alterApproach(env,run.observation,scenario);
+        if(intervention) run.observation=env.observe();
+      }
+      if(candidate) {
+        const base=driver.original(run);
+        driver.apply(run,chooseManeuver(base,run.observation,driveState(env.vehicle),candidate));
+      } else {
+        const at=env.courseProgress(), next=driver.gates[gate];
+        if(next&&at>=next.start&&at<next.end) driver.segment(run,next,driver.choose(run.observation,gate++));
+        else { if(next&&at>=next.end) gate++; driver.apply(run,driver.original(run)); }
+      }
+      if(env.steps%64===0) await yieldLoop();
+    }
+    const replay=driver.replay(run);
+    return {result:{...replay.result,...replay.techniques,scenario:scenario.name,intervention},replay};
+  } finally {
+    if(demonstrations) driver.apply=originalApply;
+  }
+}
+
+function score(results) {
+  return results.reduce((sum, result)=>sum+(result.completed
+    ? raceScore(result)-.45*result.collisions
+    : -350+100*result.progress),0)/results.length;
+}
+
+async function save(kind, candidate) {
+  atomicJson(path.join(dir,kind+'.json'),{...source,taskId:task.id,config,progress:stats(),
+    freeDrive:{weights:candidate,randomState:random.state,offset:nominal.offset,incumbentScore,seedsTried}});
+}
+
+async function evaluate(candidate) {
+  emit('evaluating','正在复测原始发车及三组变速、变库存的两圈');
+  const runs=[];
+  for(const scenario of heldOut) {
+    runs.push(await race(scenario,candidate,scenario===nominal));
+    if(command) return;
+  }
+  const results=runs.map(run=>run.result), comparable=results[0];
+  if(results.some((result,index)=>index>0&&!result.intervention))
+    throw new Error('复测未能施加入弯速度和库存变化');
+  evaluation={...summarizeEvaluation(results),atSteps:steps,episodes:results,baseline,comparable};
+  const replay={...runs[0].replay,controls:{...runs[0].replay.controls,source:'free-drive'},
+    run:{phase:task.pendingEvaluation?'model-run':'evaluation',checkpoint:'latest',trainingSteps:steps,iteration,recordedAt:new Date().toISOString()}};
+  atomicJson(path.join(dir,'latest-replay.json'),replay);
+  const candidateScore=score(results);
+  if(!task.pendingEvaluation&&comparable.completed&&(bestScore===null||candidateScore>bestScore)) {
+    bestScore=candidateScore; bestMs=comparable.timeMs;
+    atomicJson(path.join(dir,'best-replay.json'),{...replay,run:{...replay.run,checkpoint:'best'}});
+    await save('best',candidate);
+  }
+}
+
+async function trial(candidate) {
+  const results=[];
+  for(const scenario of training) {
+    const {result}=await race(scenario,candidate);
+    if(command) return -Infinity;
+    steps+=result.steps; episodes++; results.push(result);
+  }
+  return score(results);
+}
+
+try {
+  // The source selector runs only as a teacher and comparison. The new policy runs at every control step.
+  driver=await TechniqueDriver.create({...config,trainingMode:NITRO_MODE},source);
+  assertCompatible(source,driver.env.signature);
+  const demonstrations=[];
+  if(!baseline) {
+    baseline=[];
+    for(const scenario of heldOut) {
+      const item=await race(scenario,null,false,scenario===nominal?demonstrations:null);
+      if(command) break;
+      if(scenario!==nominal&&!item.result.intervention) throw new Error('对照未能施加入弯速度和库存变化');
+      baseline.push(item.result);
+    }
+  }
+  if(source.freeDrive) validateFreeDrive(source.freeDrive.weights);
+  weights=source.freeDrive?.weights ?? zeroWeights();
+  incumbentScore=source.freeDrive?.incumbentScore ?? null;
+  if(task.pendingEvaluation) await evaluate(weights);
+  else if(!command) {
+    if(incumbentScore===null) {
+      incumbentScore=await trial(weights);
+      if(demonstrations.length&&!command) {
+        const learned=teachFromSamples(demonstrations);
+        for(const bias of [0, .5, -.5]) {
+          const candidate=learned.map(row=>[row[0]+bias,...row.slice(1)]);
+          const value=await trial(candidate);
+          if(value>incumbentScore) {weights=candidate;incumbentScore=value;}
+        }
+      }
+      await evaluate(weights);
+      await save('latest',weights);
+    }
+    if(!seedsTried && steps<config.totalSteps && !command) {
+      for(const candidate of explorationSeeds(weights)) {
+        const value=await trial(candidate);
+        if(command) break;
+        if(value>incumbentScore) {weights=candidate;incumbentScore=value;}
+        emit('running','正在比较不同车速、弯度和回正时机下的漂移策略');
+      }
+      if(!command) {
+        seedsTried=true;
+        await evaluate(weights);
+        await save('latest',weights);
+      }
+    }
+    while(steps<config.totalSteps&&!command) {
+      const candidate=mutateWeights(weights,random,[1.2,.6,.3,.12][iteration%4]);
+      const value=await trial(candidate);
+      if(command) break;
+      if(value>incumbentScore) {weights=candidate;incumbentScore=value;}
+      iteration++;
+      emit('running',`整圈自主探索 · 已完成 ${episodes} 局训练试跑`);
+      if(iteration%8===0||steps>=config.totalSteps) {
+        await evaluate(weights);
+        history.push({iteration,steps,loss:0,reward:incumbentScore,bestMs,medianMs:evaluation?.medianMs});
+        if(history.length>1000)history=history.slice(-1000);
+        await save('latest',weights);
+      }
+    }
+    if(!command||Number.isFinite(incumbentScore)) await save('latest',weights);
+  }
+  const status=command==='stop'?'stopped':command?'paused':task.pendingEvaluation?.returnStatus??'completed';
+  parentPort.postMessage({type:'done',patch:{...stats(),status,message:command?'整圈策略检查点已保存':'整圈自主训练与两圈复测完成'}});
+} catch(error) {
+  parentPort.postMessage({type:'error',message:error.message});
+} finally {
+  driver?.dispose(); parentPort.close();
+}
