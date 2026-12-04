@@ -13,6 +13,7 @@ import { atomicJson, readJson, taskDir, loadTasks, publicSettings, saveSettings 
 import { callModel, analyzeTask } from './coach.mjs';
 import { importReplay, replayList, replayDir, getReplay, repackReplay, exportSimulationKsv, REPLAY_LIMIT } from './replays.mjs';
 import { isTechniqueMode, validateTechnique } from './techniques.mjs';
+import { BRANCH_EXIT_MODE, validateBranchPolicy } from './branch-exit.mjs';
 import { EXIT_DRIVE_MODE, validateExitWeights } from './exit-control.mjs';
 import { FREE_DRIVE_MODE, validateFreeDrive } from './free-drive.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
@@ -22,7 +23,7 @@ const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'st
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
 
-const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE || mode === EXIT_DRIVE_MODE;
+const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE || mode === EXIT_DRIVE_MODE || mode === BRANCH_EXIT_MODE;
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
@@ -81,7 +82,7 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        const workerFile = [FREE_DRIVE_MODE, EXIT_DRIVE_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
+        const workerFile = [FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
@@ -198,7 +199,8 @@ export async function createLabServer(options = {}) {
           if (source.config.trainingMode !== config.trainingMode &&
               !(config.trainingMode === NITRO_MODE && isTechniqueMode(source.config.trainingMode)) &&
               !(config.trainingMode === FREE_DRIVE_MODE && source.config.trainingMode === NITRO_MODE) &&
-              !(config.trainingMode === EXIT_DRIVE_MODE && source.config.trainingMode === FREE_DRIVE_MODE))
+              !(config.trainingMode === EXIT_DRIVE_MODE && source.config.trainingMode === FREE_DRIVE_MODE) &&
+              !(config.trainingMode === BRANCH_EXIT_MODE && source.config.trainingMode === EXIT_DRIVE_MODE))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
@@ -211,8 +213,9 @@ export async function createLabServer(options = {}) {
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
         if (isSpecialMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
-        if ([FREE_DRIVE_MODE, EXIT_DRIVE_MODE].includes(config.trainingMode)) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
-        if (config.trainingMode === EXIT_DRIVE_MODE) validateExitWeights(checkpoint.freeDrive?.exitWeights);
+        if ([FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
+        if ([EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateExitWeights(checkpoint.freeDrive?.exitWeights);
+        if (config.trainingMode === BRANCH_EXIT_MODE) validateBranchPolicy(checkpoint.freeDrive?.branchPolicy);
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
