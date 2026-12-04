@@ -9,6 +9,14 @@ let replay = null, replayFrame = 0, playing = false, liveMode = false, replayClo
 let toastTimer, livePending = false;
 let replayTaskId = null, replayKind = 'latest', replayRequest = 0, controlsPage = 0, activeControl = -2;
 const CONTROLS_PAGE_SIZE = 100;
+const timingReward = { timePenaltyPerSecond: 0.5, collisionPenalty: 0.5 };
+const rewardLabel = config => {
+  if (config.timePenaltyPerSecond === undefined && config.collisionPenalty === state.defaults.collisionPenalty)
+    return '标准奖励';
+  if (config.timePenaltyPerSecond === timingReward.timePenaltyPerSecond &&
+      config.collisionPenalty === timingReward.collisionPenalty) return '计时优先';
+  return '自定义奖励';
+};
 const running = t => ['queued', 'loading', 'running', 'evaluating', 'pausing', 'stopping'].includes(t.status);
 const labels = { queued: '排队中', loading: '加载中', running: '训练中', evaluating: '评估中', pausing: '保存中', stopping: '保存中', paused: '已暂停', stopped: '已停止', completed: '已完成', failed: '发生错误' };
 const count = n => Number(n || 0).toLocaleString('zh-CN');
@@ -114,7 +122,7 @@ function renderTasks() {
   const all = state.tasks.filter(t => t.config.trackId === selectedTrack), tasks = all.filter(t => taskFilter === 'all' || (taskFilter === 'running' ? running(t) : !running(t)));
   $('task-count').textContent = all.length; $('tasks-empty').hidden = tasks.length > 0;
   if (!tasks.length) $('tasks-empty').querySelector('strong').textContent = all.length ? '此筛选下暂无任务' : '还没有训练任务';
-  $('tasks-body').innerHTML = tasks.map(t => `<tr data-task="${t.id}" class="${t.id === selectedTask ? 'selected' : ''}"><td><strong>${escape(t.name)}</strong><small>车型 ${t.config.vehicleId} · ${t.config.laps} 圈 · seed ${t.config.seed}</small></td><td><span class="badge ${t.status === 'failed' ? 'failed' : t.status === 'evaluating' ? 'evaluating' : running(t) ? '' : 'muted'}" title="${escape(t.message)}">${labels[t.status] || escape(t.status)}</span>${t.status === 'failed' ? `<small title="${escape(t.message)}">${escape(t.message.slice(0, 25))}</small>` : ''}</td><td>${count(t.steps)} <span style="color:#647d87">/ ${count(t.config.totalSteps)}</span><div class="progress"><i style="width:${Math.min(100, t.steps / t.config.totalSteps * 100)}%"></i></div></td><td class="best-value">${time(t.bestMs)}<small>${t.bestMs == null ? '等待完整完赛' : '网页版模拟成绩'}</small></td><td>${percentage(t.evaluation?.completionRate)}<small>${t.evaluation ? `平均碰撞 ${t.evaluation.collisions.toFixed(1)} 次` : '尚未评估'}</small></td><td><div class="task-actions">${running(t) ? `<button class="button small" data-action="pause" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>暂停</button><button class="button small danger" data-action="stop" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>停止</button>` : '<button class="button small" data-action="resume">接着练</button>'}<button class="button small" data-action="replay" ${!t.hasReplay ? 'disabled' : ''}>查看结果</button><button class="button small" data-action="model" ${!t.hasModel ? 'disabled' : ''}>导出</button></div></td></tr>`).join('');
+  $('tasks-body').innerHTML = tasks.map(t => `<tr data-task="${t.id}" class="${t.id === selectedTask ? 'selected' : ''}"><td><strong>${escape(t.name)}</strong><small>车型 ${t.config.vehicleId} · ${t.config.laps} 圈 · seed ${t.config.seed} · ${rewardLabel(t.config)}</small></td><td><span class="badge ${t.status === 'failed' ? 'failed' : t.status === 'evaluating' ? 'evaluating' : running(t) ? '' : 'muted'}" title="${escape(t.message)}">${labels[t.status] || escape(t.status)}</span>${t.status === 'failed' ? `<small title="${escape(t.message)}">${escape(t.message.slice(0, 25))}</small>` : ''}</td><td>${count(t.steps)} <span style="color:#647d87">/ ${count(t.config.totalSteps)}</span><div class="progress"><i style="width:${Math.min(100, t.steps / t.config.totalSteps * 100)}%"></i></div></td><td class="best-value">${time(t.bestMs)}<small>${t.bestMs == null ? '等待完整完赛' : '网页版模拟成绩'}</small></td><td>${percentage(t.evaluation?.completionRate)}<small>${t.evaluation ? `平均碰撞 ${t.evaluation.collisions.toFixed(1)} 次` : '尚未评估'}</small></td><td><div class="task-actions">${running(t) ? `<button class="button small" data-action="pause" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>暂停</button><button class="button small danger" data-action="stop" ${['pausing', 'stopping'].includes(t.status) ? 'disabled' : ''}>停止</button>` : '<button class="button small" data-action="resume">接着练</button>'}<button class="button small" data-action="replay" ${!t.hasReplay ? 'disabled' : ''}>查看结果</button><button class="button small" data-action="model" ${!t.hasModel ? 'disabled' : ''}>导出</button></div></td></tr>`).join('');
 }
 function renderModels() {
   const tasks = state.tasks.filter(t => t.hasModel);
@@ -324,8 +332,9 @@ $('train-form').addEventListener('submit', e => {
   busy($('start-button'), async () => {
     const [parentId, parentCheckpoint] = $('parent').value.split(':');
     const [referenceId = '', referencePlayer = '0'] = $('reference').value.split(':');
+    const reward = $('reward-mode').value === 'timed' ? timingReward : {};
     const task = await api('/api/tasks', { name: $('task-name').value, parentId, parentCheckpoint,
-      config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer) } });
+      config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), ...reward } });
     updateTask(task); chooseTask(task.id); liveMode = true; $('live-toggle').textContent = '● 实时中'; toast('训练已加入队列');
   }, '创建任务…');
 });
