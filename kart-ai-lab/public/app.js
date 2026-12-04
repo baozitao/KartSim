@@ -72,13 +72,14 @@ function renderTrack() {
 }
 function renderParents() {
   const old = $('parent').value, mode = $('training-mode').value;
+  const nitro = mode === 'nitro-cycle-v1';
   $('reward-mode').disabled = Boolean(mode);
   $('guidance').disabled = Boolean(mode);
-  $('reward-mode').title = mode ? '技巧专项使用出弯用时、碰撞及实际触发评分' : '';
+  $('reward-mode').title = nitro ? '氮气循环使用整场完赛时间、覆盖率、最长断氮和有效衔接评分' : mode ? '技巧专项使用出弯用时、碰撞及实际触发评分' : '';
   $('guidance').title = mode ? '技巧专项沿用起始模型的基础驾驶' : '';
-  $('training-form-note').textContent = mode ? '技巧专项按出弯用时、碰撞和实际触发评分' : 'PPO 训练无需 API Key';
+  $('training-form-note').textContent = nitro ? '复测两圈，统计氮气覆盖率和最长断氮' : mode ? '技巧专项按出弯用时、碰撞和实际触发评分' : 'PPO 训练无需 API Key';
   const [referenceId = '', player = '0'] = $('reference').value.split(':');
-  const matches = state.tasks.filter(t => (t.config.trainingMode || '') === mode && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
+  const matches = state.tasks.filter(t => ((t.config.trainingMode || '') === mode || (nitro && t.config.trainingMode === 'technique-v1')) && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
   $('parent').innerHTML = (mode ? '<option value="">请选择技巧专项模型</option>' : '<option value="">全新模型 · 路线引导</option>') + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
   if ([...$('parent').options].some(o => o.value === old)) $('parent').value = old;
 }
@@ -227,10 +228,13 @@ function renderReplayDetails() {
   const techniques = replay?.techniques;
   $('technique-result').hidden = !techniques || liveMode;
   if (techniques) $('technique-result').textContent =
-    `实测 · 回正快拉 ${count(techniques.fastPull)} · 小喷 ${count(techniques.mini)} · 双喷 ${count(techniques.double)} · 连喷 ${count(techniques.chain)} · 集气后喷氮 ${count(techniques.cycles)}`;
+    `实测 · 回正快拉 ${count(techniques.fastPull)} · 小喷 ${count(techniques.mini)} · 双喷 ${count(techniques.double)} · 连喷 ${count(techniques.chain)} · 集气后喷氮 ${count(techniques.cycles)}` +
+    (Number.isFinite(techniques.nitroCoverage) ? ` · 氮气覆盖 ${(techniques.nitroCoverage * 100).toFixed(1)}% · 最长断氮 ${(techniques.longestNitroGapMs / 1000).toFixed(2)} 秒 · 有效衔接 ${count(techniques.cleanChargeSprays)}` : '');
   const available = !!trace?.complete && !!trace.samples.length && !liveMode;
   $('actions-json').disabled = !available; $('actions-csv').disabled = !available;
   $('replay-download').disabled = !replayTaskId || liveMode || !replay?.poses?.length;
+  $('replay-watch').hidden = !['127.0.0.1', 'localhost'].includes(location.hostname) || location.port !== '8790';
+  $('replay-watch').disabled = $('replay-download').disabled || !replay?.artifactId;
   $('controls-note').textContent = trace ? (liveMode ? '实时片段；打开任务结果可导出完整记录。' : '完整记录每次实际决策。默认键位映射；Ctrl 表示尝试用氮气，不保证成功。') : replay ? '这份历史录像只有抽样动作，无法还原完整按键。点击「模型试跑」生成完整记录。' : '尚未载入按键记录。';
   $('controls-count').textContent = `${count(trace?.samples.length)} 条${liveMode ? ' · 实时片段' : ''}`;
   renderControlsTable(); updateControls();
@@ -390,6 +394,11 @@ $('replay-seek').addEventListener('input', () => {
   playing = false; $('play-pause').textContent = '▶';
   if (liveMode) return toast('实时训练只显示现场片段；点击「查看结果」后可拖动完整时间轴');
   seekReplay(Number($('replay-seek').value) / 1000 * replay.result.timeMs);
+});
+$('replay-watch').addEventListener('click', () => {
+  if (!replayTaskId || !replay?.artifactId || liveMode) return;
+  const query = new URLSearchParams({ kind: replayKind, version: replay.artifactId });
+  window.open(apiPath(`/api/tasks/${replayTaskId}/watch?${query}`), '_blank', 'noopener');
 });
 $('replay-download').addEventListener('click', () => busy($('replay-download'), async () => {
   if (!replayTaskId || !replay?.artifactId || liveMode) throw new Error('请重新打开任务结果再导出录像');

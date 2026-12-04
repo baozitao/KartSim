@@ -12,7 +12,8 @@ import { catalog, KartEnvironment } from './simulator.mjs';
 import { atomicJson, readJson, taskDir, loadTasks, publicSettings, saveSettings } from './storage.mjs';
 import { callModel, analyzeTask } from './coach.mjs';
 import { importReplay, replayList, replayDir, getReplay, repackReplay, exportSimulationKsv, REPLAY_LIMIT } from './replays.mjs';
-import { TECHNIQUE_MODE, validateTechnique } from './techniques.mjs';
+import { isTechniqueMode, validateTechnique } from './techniques.mjs';
+import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
 const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'stopping']);
@@ -21,9 +22,9 @@ const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) 
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
-  if (input.trainingMode && input.trainingMode !== TECHNIQUE_MODE)
+  if (input.trainingMode && !isTechniqueMode(input.trainingMode))
     throw new Error('不支持的训练模式');
-  if (input.trainingMode === TECHNIQUE_MODE) config.trainingMode = TECHNIQUE_MODE;
+  if (isTechniqueMode(input.trainingMode)) config.trainingMode = input.trainingMode;
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
   if (!Number.isFinite(rate) || rate < 0 || rate > 10)
@@ -76,7 +77,7 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        const workerFile = task.config.trainingMode === TECHNIQUE_MODE ? './technique-worker.mjs' :
+        const workerFile = isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
@@ -187,10 +188,13 @@ export async function createLabServer(options = {}) {
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
         if (config.referenceId) await KartEnvironment.create(config);
         const parent = {};
-        if (config.trainingMode === TECHNIQUE_MODE && !input.parentId) throw new Error('技巧专项需要选择起始模型');
+        if (isTechniqueMode(config.trainingMode) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
         if (input.parentId) {
           const source = getTask(input.parentId);
-          for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer', 'trainingMode']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
+          if (source.config.trainingMode !== config.trainingMode &&
+              !(config.trainingMode === NITRO_MODE && isTechniqueMode(source.config.trainingMode)))
+            throw new Error('所选起始模型与训练模式不匹配');
+          for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
           if (!existsSync(path.join(taskDir(source.id), `${parent.parentCheckpoint}.json`))) throw new Error('来源任务尚未保存这个检查点');
         }
@@ -200,7 +204,7 @@ export async function createLabServer(options = {}) {
         checkQuota();
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
-        if (config.trainingMode === TECHNIQUE_MODE) validateTechnique(checkpoint.technique, config);
+        if (isTechniqueMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
@@ -231,7 +235,7 @@ export async function createLabServer(options = {}) {
           res.setHeader('Content-Type', 'text/csv; charset=utf-8');
           return res.end(controlsCsv(document));
         }
-        if (req.method === 'GET' && action === 'ksv') {
+        if (req.method === 'GET' && ['ksv', 'watch'].includes(action)) {
           const kind = url.searchParams.get('kind') === 'best' ? 'best' : 'latest';
           let file = path.join(taskDir(task.id), `${kind}-replay.json`);
           if (kind === 'latest' && !existsSync(file)) file = path.join(taskDir(task.id), 'live-replay.json');
@@ -240,6 +244,14 @@ export async function createLabServer(options = {}) {
           if (url.searchParams.has('version') && url.searchParams.get('version') !== version)
             return json(res, { error: '这局记录已被新的试跑替换，请重新打开任务结果再导出录像。当前按键 JSON / CSV 仍对应页面里的这局。' }, 409);
           const bytes = exportSimulationKsv(JSON.parse(source));
+          if (action === 'watch') {
+            if (auth.online) return json(res, { error: '游戏播放链接仅用于本机版' }, 404);
+            if (bytes.length > 65536) return json(res, { error: '录像较大，请下载 .ksv 后在游戏里导入' }, 413);
+            const host = req.headers.host?.startsWith('localhost') ? 'localhost' : '127.0.0.1';
+            const game = new URL(`http://${host}:8780/`);
+            game.hash = 'ai-replay=' + Buffer.from(bytes).toString('base64url');
+            res.writeHead(302, { Location: game.href }); return res.end();
+          }
           res.writeHead(200, { 'Content-Type': 'application/octet-stream',
             'Content-Disposition': `attachment; filename="AI-${task.config.trackId}-${task.id}-${kind}.ksv"` });
           return res.end(bytes);

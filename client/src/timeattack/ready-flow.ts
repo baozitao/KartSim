@@ -504,7 +504,13 @@ export async function startRaceFromReady(
   host.setReadyOptions({ ...options });
   host.hud.beginLoading();
   try {
-    await host.getAudioContext()?.resume();
+    const audioResume = host.getAudioContext()?.resume();
+    if (selection.story?.observe) {
+      // Direct replay links can arrive before the browser has granted audio playback.
+      void audioResume?.catch(() => undefined);
+    } else {
+      await audioResume;
+    }
     const resolvedSelection = await controller.resolveRandomSelection(selection);
     if (controller.disposed) return;
     host.setSelection(resolvedSelection);

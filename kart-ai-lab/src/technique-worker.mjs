@@ -1,19 +1,26 @@
 import path from 'node:path';
 import { parentPort,workerData } from 'node:worker_threads';
 import { setImmediate as yieldLoop } from 'node:timers/promises';
-import { TechniqueDriver,techniqueTrials } from './techniques.mjs';
+import { TechniqueDriver,techniqueTrials,nitroTrials } from './techniques.mjs';
+import { NITRO_MODE,raceScore } from './nitro-cycle.mjs';
 import { assertCompatible,summarizeEvaluation } from './policy.mjs';
 import { atomicJson,readJson,taskDir } from './storage.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config;
 const source=readJson(checkpointFile), dir=taskDir(task.id);
+const nitroTraining=config.trainingMode===NITRO_MODE;
+const referenceReplay=readJson(path.join(path.dirname(checkpointFile),'best-replay.json'),null);
+const benchmarkOffset=source.progress?.benchmarkOffset ?? referenceReplay?.controls?.startOffset ?? 0.35;
 let command,driver;
 parentPort.on('message',m=>{if (m.type==='pause'||m.type==='stop') command=m.type;});
 const send=message=>parentPort.postMessage(message);
 const resumed=source.taskId===task.id ? source.progress : task;
 let steps=resumed.steps||0, iteration=resumed.iteration||0, episodes=resumed.episodes||0;
+let bestScore=resumed.bestScore??-Infinity, benchmark=resumed.benchmark??null;
 let bestMs=resumed.bestMs??null, evaluation=resumed.evaluation||null, history=resumed.history||[];
-const began=Date.now(), stats=()=>({steps,iteration,episodes,bestMs,evaluation,history,trainedMs:(resumed.trainedMs||0)+Date.now()-began});
+const began=Date.now(), stats=()=>({steps,iteration,episodes,bestMs,evaluation,history,
+  ...(nitroTraining ? { benchmarkOffset, benchmark, bestScore:Number.isFinite(bestScore)?bestScore:null } : {}),
+  trainedMs:(resumed.trainedMs||0)+Date.now()-began});
 const logProgress=(status,message)=>send({type:'progress',patch:{status,message,...stats(),signature:driver.env.signature}});
 const finalStatus=()=>command==='pause'?'paused':command==='stop'?'stopped':'completed';
 
@@ -22,14 +29,15 @@ async function save(kind) {
     signature:driver.env.signature,progress:stats(),technique:await driver.serialize()});
 }
 
-async function race(offset) {
-  const {env,gates}=driver, run=driver.reset(offset), starts=[];
+async function race(offset, overrides = new Map(), capture = true) {
+  const {env,gates}=driver, run=driver.reset(offset,capture), starts=[];
   let gate=0, turns=0;
   while(!env.done&&!command) {
     const at=env.courseProgress(), upcoming=gates[gate];
     if(upcoming && at>=upcoming.start && at<upcoming.end) {
-      const choice=driver.choose(run.observation,gate);
-      starts.push({gate,offset,choice,features:driver.features(run.observation,gate),prefix:run.controls.slice()});
+      const choice=overrides.get(gate) ?? driver.choose(run.observation,gate);
+      starts.push({gate,offset,choice,features:driver.features(run.observation,gate),
+        ...(nitroTraining ? {} : { prefix:run.controls.slice() })});
       driver.segment(run,upcoming,choice); gate++;
     } else {
       if(upcoming&&at>=upcoming.end) gate++;
@@ -41,11 +49,16 @@ async function race(offset) {
   return {starts,replay,result:{...replay.result,offset,techniques:replay.techniques}};
 }
 
+function summarizeRace(result) {
+  const { timeMs, completed, collisions, techniques } = result;
+  return { timeMs,completed,collisions,...techniques };
+}
+
 async function evaluate() {
   logProgress('evaluating','正在复测两圈并统计实际触发');
   const offsets=config.evaluationEpisodes===1?[0]:Array.from({length:config.evaluationEpisodes},(_,i)=>(i/(config.evaluationEpisodes-1)-0.5)*0.8);
   // Preserve the independently verified benchmark's starting position in comparisons.
-  if (!offsets.includes(0.35)) offsets.push(0.35);
+  if (!offsets.includes(benchmarkOffset)) offsets.push(benchmarkOffset);
   const races=[];
   for (const offset of offsets) {
     const item=await race(offset);
@@ -53,15 +66,22 @@ async function evaluate() {
     races.push(item);
   }
   const results=races.map(r=>r.result);
-  const next={...summarizeEvaluation(results),atSteps:steps,episodes:results,startOffsets:offsets};
+  const reference=races.find(r=>r.result.offset===benchmarkOffset);
+  if(nitroTraining && !benchmark) benchmark=summarizeRace(reference.result);
+  const next={...summarizeEvaluation(results),atSteps:steps,episodes:results,startOffsets:offsets,
+    ...(nitroTraining ? { benchmark, comparable:summarizeRace(reference.result) } : {}) };
   evaluation=next;
   const finished=races.filter(r=>r.result.completed).sort((a,b)=>a.result.timeMs-b.result.timeMs);
-  const fastest=finished[0];
+  const fastest=nitroTraining ? (reference.result.completed ? reference : undefined) : finished[0];
   if(!fastest)return races.flatMap(r=>r.starts);
   const replay={...fastest.replay,run:{phase:'evaluation',checkpoint:'latest',trainingSteps:steps,iteration,recordedAt:new Date().toISOString()}};
   atomicJson(path.join(dir,'latest-replay.json'),replay);
-  if(bestMs===null||fastest.result.timeMs<bestMs) {
+  const objective=nitroTraining ? raceScore(summarizeRace(fastest.result)) : -fastest.result.timeMs;
+  const improves=nitroTraining ? objective>bestScore && fastest.result.timeMs<=benchmark.timeMs
+    : bestMs===null||fastest.result.timeMs<bestMs;
+  if(improves) {
     bestMs=fastest.result.timeMs;
+    bestScore=objective;
     atomicJson(path.join(dir,'best-replay.json'),{...replay,run:{...replay.run,checkpoint:'best'}});
     await save('best');
   }
@@ -76,6 +96,48 @@ function trial(context, choice) {
   return {...result, used:run.controls.length-before,done:env.done};
 }
 
+async function trainNitro() {
+  while(steps<config.totalSteps&&!command) {
+    let incumbent=await race(benchmarkOffset,new Map(),false);
+    if(command||!incumbent.result.completed||!incumbent.starts.length) break;
+    const offset=iteration%incumbent.starts.length;
+    const gate=incumbent.starts[offset].gate;
+    const candidates=nitroTrials(gate,driver,Math.floor(iteration/driver.gates.length));
+    const baseline=new Map(incumbent.starts.map(start=>[start.gate,start.choice]));
+    const original=baseline.get(gate);
+    let selected=original;
+    let score=raceScore(summarizeRace(incumbent.result));
+    for(const choice of candidates) {
+      if(command||steps>=config.totalSteps) break;
+      if(choice===original) continue;
+      const trial=await race(benchmarkOffset,new Map(baseline).set(gate,choice),false);
+      if(command) break;
+      steps+=trial.result.steps; episodes++;
+      const outcome=summarizeRace(trial.result), value=raceScore(outcome);
+      if(outcome.completed && outcome.timeMs<=benchmark.timeMs && value>score) {
+        score=value; selected=choice; incumbent=trial;
+      }
+      logProgress('running',`氮气循环整场试跑 · 第 ${gate+1} 个区段 · ${episodes} 次`);
+    }
+    if(command) break;
+    if(selected!==original) {
+      const before=await driver.serialize();
+      driver.permitted[gate].add(selected);
+      await driver.fit(incumbent.starts);
+      const after=await race(benchmarkOffset,new Map(),false);
+      if(command || !after.result.completed || raceScore(summarizeRace(after.result))+1e-9<score ||
+          after.result.timeMs>benchmark.timeMs) driver.restore(before);
+      console.log(JSON.stringify({gate, candidate:selected, trial:summarizeRace(incumbent.result),
+        policy:summarizeRace(after.result)}));
+    }
+    iteration++;
+    await evaluate();
+    history.push({iteration,steps,loss:0,reward:bestScore, bestMs,medianMs:evaluation?.medianMs});
+    if(history.length>1000) history=history.slice(-1000);
+    await save('latest');
+  }
+}
+
 try {
   driver=await TechniqueDriver.create(config,source);
   assertCompatible(source,driver.env.signature);
@@ -83,6 +145,10 @@ try {
   if(task.pendingEvaluation) {
     send({type:'done',patch:{...stats(),status:command?finalStatus():task.pendingEvaluation.returnStatus,
       message:command?'技巧复测已中断':'技巧复测已完成，可查看按键和实际触发次数'}});
+  } else if(nitroTraining) {
+    await trainNitro();
+    await save('latest');
+    send({type:'done',patch:{...stats(),status:finalStatus(),message:command?'整场训练检查点已保存':'氮气循环训练和两圈复测完成'}});
   } else {
     while(steps<config.totalSteps&&!command&&contexts.length) {
       const data=[];

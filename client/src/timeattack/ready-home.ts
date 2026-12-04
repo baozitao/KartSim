@@ -18,7 +18,7 @@ import type { ReadyFlowController } from "./ready-flow";
 import { currentRoomSubject, localRiderName, type ReadyHouseController,
   type ReadyHouseLibrary } from "./ready-house";
 import { leaveStory, loadStoryMenu, openStoryChapter } from "./ready-story";
-import { chooseReplayFile, exportReplayEntry, deleteLocalReplay, loadFeaturedMenu, loadOtherMenu, loadReplayMenu, openReplayEntry, pickReplayTrack,
+import { chooseReplayFile, exportReplayEntry, deleteLocalReplay, loadFeaturedMenu, loadOtherMenu, loadReplayMenu, openImportedReplay, openReplayEntry, pickReplayTrack,
   toggleReplaySetting, type ReadyReplayController } from "./ready-replays";
 import { claimProEmblem, leaveLicense, openLicenseStep, refreshLicenseMenu, startLicenseQualify,
   takeLicenseLevel, type ReadyLicenseController } from "./ready-license";
@@ -328,6 +328,16 @@ export async function openReadyHome(controller: ReadyHomeController,
     }
     const view = new HomeScreen(lobby, single, controller.homePage ?? "home");
     controller.activeHome = view;
+    // A local AI Lab link hands over a KSV without requiring a second file import.
+    const location = host.root.ownerDocument.defaultView?.location;
+    const replayLink = location && /^(?:127\.0\.0\.1|localhost)$/.test(location.hostname)
+      ? /^#ai-replay=([A-Za-z0-9_-]{1,87384})$/.exec(location.hash) : null;
+    if (location && replayLink) {
+      host.root.ownerDocument.defaultView?.history.replaceState(null, "", location.pathname + location.search);
+      void Promise.resolve().then(() => Uint8Array.from(atob(replayLink[1]!.replace(/-/g, "+").replace(/_/g, "/")),
+        character => character.charCodeAt(0))).then(bytes => openImportedReplay(replays, bytes)).catch(error => view.single.showNotice(
+        tr("回放：{error}", { error: error instanceof Error ? error.message : String(error) })));
+    }
     // Usually read already, so the admin-set pictures replace the built-in ones before the first frame.
     void promos.then(settings => {
       if (settings && controller.activeHome === view) view.lobby.setPromos(settings);

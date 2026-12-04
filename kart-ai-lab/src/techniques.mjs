@@ -2,6 +2,8 @@ import * as tf from '@tensorflow/tfjs';
 import { Policy } from './policy.mjs';
 import { TECHNIQUE_ACTIONS, createTechniqueEnvironment } from './technique-environment.mjs';
 
+import { NitroCycle, NITRO_MODE } from './nitro-cycle.mjs';
+
 export const TECHNIQUE_MODE = 'technique-v1';
 const drift = d => d < 0 ? 3 : 4;
 const grip = d => d < 0 ? 1 : 2;
@@ -30,6 +32,21 @@ for (const d of [-1, 1]) {
     const id = macros.push(macro(name, waves)) - 1;
     for (const delay of [0, 4, 8, 12]) candidates.push({ id, delay });
   }
+}
+
+const legacyWidth = candidates.length;
+for (const direction of [-1, 1]) {
+  for (const hold of [8, 14, 22, 32]) {
+    for (const counter of [3, 7]) {
+      const plan = macro('集气接喷氮', [[drift(direction), hold], [grip(-direction), counter]]);
+      const id = macros.push({ ...plan, chain: true }) - 1;
+      for (const delay of [0, 4, 8, 14]) candidates.push({ id, delay });
+    }
+  }
+}
+
+export function isTechniqueMode(mode) {
+  return mode === TECHNIQUE_MODE || mode === NITRO_MODE;
 }
 
 export function validateTechnique(selector, config) {
@@ -66,11 +83,14 @@ export class TechniqueDriver {
     this.env = env;
     this.gates = selector.gates;
     this.config = config;
+    this.nitroTraining = config.trainingMode === NITRO_MODE;
     this.baseGuidance = selector.baseGuidance ?? checkpoint.config.guidance;
     this.policy = new Policy({ ...checkpoint.config, guidance:this.baseGuidance }, checkpoint.policy);
     this.permitted = selector.permitted.map(ids=>new Set(ids));
-    this.width = candidates.length;
-    const layers = selector.weights.map(({shape,values})=>tf.tensor(values,shape));
+    this.width = config.trainingMode === NITRO_MODE ? candidates.length : Math.max(legacyWidth, selector.weights[3].shape[0]);
+    const allowed = new Set(selector.permitted.flat());
+    const layers = selector.weights.map(({shape,values}, index)=>tf.tensor(
+      this.nitroTraining && index === 3 ? values.map((value, id)=>allowed.has(id) ? value : Math.max(-1, value)) : values, shape));
     this.model = tf.sequential({ layers: [
       tf.layers.dense({ inputShape:[28 + selector.gates.length], units:18, activation:'tanh' }),
       tf.layers.dense({ units:this.width, activation:'softmax' }),
@@ -78,14 +98,24 @@ export class TechniqueDriver {
     tf.tidy(() => {
       const pad = this.width - selector.weights[3].shape[0];
       this.model.setWeights([layers[0],layers[1],tf.pad(layers[2],[[0,0],[0,pad]]),
-        tf.pad(layers[3],[[0,pad]],-8)]);
+        tf.pad(layers[3],[[0,pad]],this.nitroTraining ? -1 : -8)]);
     });
     layers.forEach(t=>t.dispose());
-    this.model.compile({optimizer:tf.train.adam(Math.min(0.015, Math.max(0.001, config.learningRate*10))),loss:'categoricalCrossentropy'});
+    const recordPose = env.recordPose.bind(env);
+    const record = env.record.bind(env);
+    env.record = () => { if (this.capture) record(); };
+    env.recordPose = () => {
+      if (this.capture) recordPose();
+      const state = env.vehicle.runtime.physicsState;
+      this.nitroCycle.frame(env.elapsed, state === 3 || state === 4 || state === 10);
+    };
+    this.model.compile({optimizer:tf.train.adam(this.nitroTraining ? 0.012 : Math.min(0.015, Math.max(0.001, config.learningRate*10))),loss:'categoricalCrossentropy'});
   }
 
-  reset(offset) {
-    return { observation:this.env.reset(offset), controls:[], commands:[], offset, nitro:0, mini:0,
+  reset(offset, capture = true) {
+    this.capture = capture;
+    this.nitroCycle = new NitroCycle();
+    return { observation:this.env.reset(offset), controls:[], commands:[], capture, offset, nitro:0, mini:0,
       fastPull:0, double:0, chain:0, cycles:0, charge:0, lastCharge:-Infinity, collisionAtCharge:0 };
   }
 
@@ -95,19 +125,21 @@ export class TechniqueDriver {
     v.handleDrivingCommand = function(command, input) {
       const before = r.driftLifecycleB44;
       const value = handle.call(this,command,input);
-      run.commands.push({timeMs:start,...command});
+      if (run.capture) run.commands.push({timeMs:start,...command});
       if (command.kind === 'forward-down' && r.physicsState === 2 && r.driftLifecycleB44 > before + 0.004)
         run.mini++;
       return value;
     };
     try { run.observation = this.env.step(id,frames).observation; }
     finally { v.handleDrivingCommand = handle; }
-    run.controls.push([start,this.env.elapsed,id]);
+    if (run.capture) run.controls.push([start,this.env.elapsed,id]);
     const gain = r.pendingGauge-oldCharge;
     if (TECHNIQUE_ACTIONS[id].drift && speed >= 150 && gain > 10) {
+      this.nitroCycle.charge(this.env.elapsed, r.resultCrashCount);
       run.charge+=gain; run.lastCharge=this.env.elapsed; run.collisionAtCharge=r.resultCrashCount;
     }
     if (r.resultBoosterCount > oldNitro) {
+      this.nitroCycle.spray(this.env.elapsed, r.resultCrashCount);
       run.nitro+=r.resultBoosterCount-oldNitro;
       if (this.env.elapsed-run.lastCharge<=2200 && r.resultCrashCount===run.collisionAtCharge) run.cycles++;
     }
@@ -144,8 +176,10 @@ export class TechniqueDriver {
     let tries=0;
     while (!env.done && env.courseProgress()<gate.end && env.elapsed-start<9000) {
       let action=this.original(run);
-      if (plan.spray && tries<3 && env.courseProgress()>=gate.hit && slot() &&
-          Math.abs(Math.atan2(run.observation[10],run.observation[11]))<0.34 && run.nitro===nitroBefore) {
+      const state = env.vehicle.runtime.physicsState;
+      const canSpray = !plan.chain || state === 0 || state === 18;
+      if (canSpray && plan.spray && tries<3 && env.courseProgress()>=gate.hit && slot() &&
+          Math.abs(Math.atan2(run.observation[10],run.observation[11]))<(plan.chain ? 0.44 : 0.34) && (plan.chain || run.nitro===nitroBefore)) {
         action=nitro(TECHNIQUE_ACTIONS[action].steer); tries++;
       }
       this.apply(run,action);
@@ -167,7 +201,7 @@ export class TechniqueDriver {
     if (!samples.length) return;
     const x=tf.tensor2d(samples.map(s=>s.features));
     const y=tf.tidy(()=>tf.oneHot(tf.tensor1d(samples.map(s=>s.choice),'int32'),this.width));
-    try { await this.model.fit(x,y,{epochs:14,batchSize:Math.min(12,samples.length),shuffle:false,verbose:0}); }
+    try { await this.model.fit(x,y,{epochs:this.nitroTraining ? 220 : 14,batchSize:Math.min(12,samples.length),shuffle:false,verbose:0}); }
     finally { x.dispose(); y.dispose(); }
   }
 
@@ -176,11 +210,16 @@ export class TechniqueDriver {
       this.model.getWeights().map(async t=>({shape:t.shape,values:Array.from(await t.data())}))) };
   }
 
+  restore(selector) {
+    this.permitted=selector.permitted.map(ids=>new Set(ids));
+    tf.tidy(() => this.model.setWeights(selector.weights.map(({shape,values})=>tf.tensor(values,shape))));
+  }
+
   replay(run) {
     const { env } = this;
     return { ...env.replay(), actions:TECHNIQUE_ACTIONS.map(a=>a.name),
       techniques:{ fastPull:run.fastPull, mini:run.mini,double:run.double,chain:run.chain,
-        cycles:run.cycles,nitro:run.nitro },
+        cycles:run.cycles,nitro:run.nitro, ...this.nitroCycle.summary() },
       controls:{ format:'kart-ai-controls-v1',source:'technique-selector',complete:true,startOffset:run.offset,
         columns:['startMs','endMs','actionId'],definitions:TECHNIQUE_ACTIONS.map((a,id)=>({id,name:a.name,
           forward:a.forward||0,reverse:a.reverse||0,steer:a.steer,drift:!!a.drift,boost:!!a.boost})),
@@ -191,7 +230,14 @@ export class TechniqueDriver {
 }
 
 export function techniqueTrials(gate, driver, phase) {
-  const start=37, width=candidates.length, outside=[...driver.permitted[gate]];
+  const start=37, width=driver.width, outside=[...driver.permitted[gate]];
   const priority=Array.from({length:6},(_,i)=>start+(phase*7+i*8+gate*3)%(width-start));
   return [...new Set([0,...outside,...priority])];
+}
+
+export function nitroTrials(gate, driver, phase) {
+  const span = candidates.length - legacyWidth;
+  const fresh = Array.from({length: 18}, (_, index) => legacyWidth + (phase * 19 + index * 7 + gate * 11) % span);
+  const existing = Array.from({length: 6}, (_, index) => 1 + (phase * 13 + index * 11 + gate * 7) % (legacyWidth - 1));
+  return [...new Set([0, ...driver.permitted[gate], ...fresh, ...existing])];
 }
