@@ -6,6 +6,7 @@ import { atomicJson, readJson, taskDir } from './storage.mjs';
 import { assertCompatible, Random, summarizeEvaluation } from './policy.mjs';
 import { TechniqueDriver } from './techniques.mjs';
 import { NITRO_MODE, raceScore } from './nitro-cycle.mjs';
+import { EXIT_DRIVE_MODE, emptyExitWeights, exitAction, exitSeeds, mutateExit, validateExitWeights } from './exit-control.mjs';
 import { alterApproach, driveState, drivingFeatures, mutateWeights, pulseManeuver, pulseSeeds,
   teachFromSamples, validateFreeDrive, zeroWeights } from './free-drive.mjs';
 
@@ -25,7 +26,9 @@ const heldOut = [nominal,
 let steps=progress.steps||0, iteration=progress.iteration||0, episodes=progress.episodes||0;
 let bestMs=progress.bestMs??null, bestScore=progress.bestScore??null, history=progress.history||[], evaluation=progress.evaluation??null;
 let command, driver, weights, incumbentScore, baseline=progress.baseline;
-const objectiveVersion=3;
+const exitTraining=config.trainingMode===EXIT_DRIVE_MODE;
+const objectiveVersion=exitTraining?4:3;
+let exitWeights=source.freeDrive?.exitWeights??(exitTraining?emptyExitWeights():null);
 const defaultCadence={hold:3,recovery:16};
 let cadence=source.freeDrive?.cadence??defaultCadence;
 let seedsTried=latest?.freeDrive?.objectiveVersion===objectiveVersion && latest.freeDrive.seedsTried;
@@ -35,9 +38,9 @@ const stats=()=>({steps,iteration,episodes,bestMs,bestScore,evaluation,history,b
   trainedMs:(progress.trainedMs||0)+(task.pendingEvaluation?0:Date.now()-began)});
 const emit=(status,message)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:driver.env.signature}});
 
-async function race(scenario, candidate, capture=false, demonstrations=null, timing=cadence) {
+async function race(scenario, candidate, capture=false, demonstrations=null, timing=cadence, recovery=exitWeights) {
   const env=driver.env, run=driver.reset(scenario.offset,capture), originalApply=driver.apply;
-  let intervention=null, gate=0;
+  let intervention=null, gate=0, lastDrift=-Infinity;
   const pulse={remaining:0,recovery:0,direction:0};
   if(demonstrations) driver.apply=(r,action,frames)=>{
     const base=driver.original(r), state=driveState(env.vehicle);
@@ -53,8 +56,13 @@ async function race(scenario, candidate, capture=false, demonstrations=null, tim
       if(candidate) {
         const base=driver.original(run);
         const state=driveState(env.vehicle);
-        if(env.previousInput.rawDriftHeld) state.heldDriftSteer=env.previousInput.steer;
-        driver.apply(run,pulseManeuver(base,run.observation,state,candidate,timing,pulse));
+        state.held=env.previousInput.rawDriftHeld;
+        if(state.held) {state.heldDriftSteer=env.previousInput.steer;lastDrift=env.elapsed;}
+        state.recentDrift=env.elapsed-lastDrift<1400;
+        const proposed=pulseManeuver(base,run.observation,state,candidate,timing,pulse);
+        const action=recovery ? exitAction(proposed,run.observation,state,recovery) : proposed;
+        if((proposed===3||proposed===4)&&action!==proposed) pulse.remaining=0;
+        driver.apply(run,action);
       } else {
         const at=env.courseProgress(), next=driver.gates[gate];
         if(next&&at>=next.start&&at<next.end) driver.segment(run,next,driver.choose(run.observation,gate++));
@@ -77,7 +85,7 @@ function score(results) {
 
 async function save(kind, candidate) {
   atomicJson(path.join(dir,kind+'.json'),{...source,taskId:task.id,config,progress:stats(),
-    freeDrive:{weights:candidate,randomState:random.state,offset:nominal.offset,incumbentScore,seedsTried,objectiveVersion,cadence}});
+    freeDrive:{weights:candidate,randomState:random.state,offset:nominal.offset,incumbentScore,seedsTried,objectiveVersion,cadence,...(exitWeights?{exitWeights}:{})}});
 }
 
 async function evaluate(candidate) {
@@ -94,7 +102,7 @@ async function evaluate(candidate) {
   const replay={...runs[0].replay,controls:{...runs[0].replay.controls,source:'free-drive'},
     run:{phase:task.pendingEvaluation?'model-run':'evaluation',checkpoint:'latest',trainingSteps:steps,iteration,recordedAt:new Date().toISOString()}};
   atomicJson(path.join(dir,'latest-replay.json'),replay);
-  const candidateScore=score(results);
+  const candidateScore=exitTraining?exitScore(comparable):score(results);
   if(!task.pendingEvaluation&&comparable.completed&&comparable.measuredDriftSprays>0&&
       (bestScore===null||candidateScore>bestScore)) {
     bestScore=candidateScore; bestMs=comparable.timeMs;
@@ -122,6 +130,58 @@ async function trial(candidate, timing=cadence) {
   return rank;
 }
 
+function exitScore(result) {
+  if(!result.completed || !result.measuredDriftSprays) return -500+result.progress;
+  return -result.timeMs/1000-.7*result.collisions
+    -55*Math.max(0,.297-result.nitroCoverage)+4*result.nitroCoverage-.04*result.longestNitroGapMs/1000;
+}
+
+async function exitTrial(candidate, timing, recovery, sourceKind) {
+  const {result}=await race(nominal,candidate,false,null,timing,recovery);
+  if(command) return;
+  steps+=result.steps; episodes++;
+  const rank=exitScore(result);
+  const selected=rank>(incumbentScore??-Infinity);
+  appendFileSync(path.join(dir,'exit-trials.jsonl'), JSON.stringify({steps,sourceKind,timing,rank,selected,result})+'\n');
+  if(selected) {
+    incumbentScore=rank; weights=candidate; cadence=timing; exitWeights=recovery;
+  }
+}
+
+async function trainExit() {
+  if(incumbentScore===null) {
+    await exitTrial(weights,cadence,exitWeights,'起始模型');
+    await evaluate(weights);
+    if(!command) await save('latest',weights);
+  }
+  if(!seedsTried) {
+    for(const recovery of exitSeeds()) {
+      if(command||steps>=config.totalSteps) break;
+      await exitTrial(weights,cadence,recovery,'分开探索松漂、回正、延后喷氮');
+      emit('running','正在分别试验松漂、回正和延后喷氮');
+    }
+    if(!command) seedsTried=true;
+  }
+  while(!command&&steps<config.totalSteps) {
+    const scale=[.32,.12,.04,.22][iteration%4];
+    const recovery=iteration%4!==3?mutateExit(exitWeights,random,scale):exitWeights;
+    const candidate=iteration%4===3?mutateWeights(weights,random,scale):weights;
+    const timing=iteration%7===0&&random.next()<.5 ? {hold:Math.max(1,Math.min(9,cadence.hold+(random.next()<.5?-1:1))),
+      recovery:Math.max(4,Math.min(38,cadence.recovery+(random.next()<.5?-2:2)))} : cadence;
+    await exitTrial(candidate,timing,recovery,'按碰撞、速度和氮气覆盖优化');
+    iteration++;
+    emit('running',`出弯控制探索 · ${episodes} 局`);
+    if(!command&&iteration%12===0) {
+      await evaluate(weights);
+      history.push({iteration,steps,loss:0,reward:incumbentScore,bestMs,medianMs:evaluation?.medianMs});
+      if(history.length>1000)history=history.slice(-1000);
+      await save('latest',weights);
+    }
+  }
+  if(!command) await evaluate(weights);
+  if(Number.isFinite(incumbentScore)) await save('latest',weights);
+}
+
 try {
   // The source selector runs only as a teacher and comparison. The new policy runs at every control step.
   driver=await TechniqueDriver.create({...config,trainingMode:NITRO_MODE},source);
@@ -141,7 +201,9 @@ try {
   weights=source.freeDrive?.weights ?? zeroWeights();
   incumbentScore=source.freeDrive?.objectiveVersion===objectiveVersion ? source.freeDrive.incumbentScore : null;
   if(!task.pendingEvaluation && incumbentScore===null) bestScore=null;
+  if(exitWeights) validateExitWeights(exitWeights);
   if(task.pendingEvaluation) await evaluate(weights);
+  else if(exitTraining&&!command) await trainExit();
   else if(!command) {
     if(incumbentScore===null) {
       incumbentScore=await trial(weights);
