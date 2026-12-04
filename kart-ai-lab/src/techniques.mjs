@@ -2,6 +2,7 @@ import * as tf from '@tensorflow/tfjs';
 import { Policy } from './policy.mjs';
 import { TECHNIQUE_ACTIONS, createTechniqueEnvironment } from './technique-environment.mjs';
 
+import { DriftTelemetry } from './drift-telemetry.mjs';
 import { NitroCycle, NITRO_MODE } from './nitro-cycle.mjs';
 
 export const TECHNIQUE_MODE = 'technique-v1';
@@ -104,9 +105,18 @@ export class TechniqueDriver {
     const recordPose = env.recordPose.bind(env);
     const record = env.record.bind(env);
     env.record = () => { if (this.capture) record(); };
+    const vehicle = env.vehicle, accumulate = vehicle.accumulateDriftGauge;
+    vehicle.accumulateDriftGauge = (...args) => {
+      const before=vehicle.runtime.pendingGauge;
+      const result=accumulate.apply(vehicle,args);
+      this.frameDriftCharge+=Math.max(0,vehicle.runtime.pendingGauge-before);
+      return result;
+    };
     env.recordPose = () => {
       if (this.capture) recordPose();
       const state = env.vehicle.runtime.physicsState;
+      this.driftTelemetry.frame(env.elapsed,vehicle.runtime.resultCrashCount,this.frameDriftCharge,this.frameDriftCharge>0&&vehicle.displaySpeedKmh()>=150);
+      this.frameDriftCharge=0;
       this.nitroCycle.frame(env.elapsed, state === 3 || state === 4 || state === 10);
     };
     this.model.compile({optimizer:tf.train.adam(this.nitroTraining ? 0.012 : Math.min(0.015, Math.max(0.001, config.learningRate*10))),loss:'categoricalCrossentropy'});
@@ -115,6 +125,8 @@ export class TechniqueDriver {
   reset(offset, capture = true) {
     this.capture = capture;
     this.nitroCycle = new NitroCycle();
+    this.driftTelemetry = new DriftTelemetry();
+    this.frameDriftCharge=0;
     return { observation:this.env.reset(offset), controls:[], commands:[], capture, offset, nitro:0, mini:0,
       fastPull:0, double:0, chain:0, cycles:0, charge:0, lastCharge:-Infinity, collisionAtCharge:0 };
   }
@@ -122,10 +134,12 @@ export class TechniqueDriver {
   apply(run, id, frames=4) {
     const v = this.env.vehicle, r = v.runtime, oldCharge = r.pendingGauge, oldNitro = r.resultBoosterCount;
     const start = this.env.elapsed, speed = v.displaySpeedKmh(), handle = v.handleDrivingCommand;
+    const driverTelemetry=this.driftTelemetry;
     v.handleDrivingCommand = function(command, input) {
       const before = r.driftLifecycleB44;
       const value = handle.call(this,command,input);
       if (run.capture) run.commands.push({timeMs:start,...command});
+      if (command.kind === 'drift-start') driverTelemetry.attempt();
       if (command.kind === 'forward-down' && r.physicsState === 2 && r.driftLifecycleB44 > before + 0.004)
         run.mini++;
       return value;
@@ -140,6 +154,7 @@ export class TechniqueDriver {
     }
     if (r.resultBoosterCount > oldNitro) {
       this.nitroCycle.spray(this.env.elapsed, r.resultCrashCount);
+      this.driftTelemetry.spray(this.env.elapsed,r.resultCrashCount);
       run.nitro+=r.resultBoosterCount-oldNitro;
       if (this.env.elapsed-run.lastCharge<=2200 && r.resultCrashCount===run.collisionAtCharge) run.cycles++;
     }
@@ -219,7 +234,7 @@ export class TechniqueDriver {
     const { env } = this;
     return { ...env.replay(), actions:TECHNIQUE_ACTIONS.map(a=>a.name),
       techniques:{ fastPull:run.fastPull, mini:run.mini,double:run.double,chain:run.chain,
-        cycles:run.cycles,nitro:run.nitro, ...this.nitroCycle.summary() },
+        cycles:run.cycles,nitro:run.nitro, ...this.nitroCycle.summary(), ...this.driftTelemetry.summary() },
       controls:{ format:'kart-ai-controls-v1',source:'technique-selector',complete:true,startOffset:run.offset,
         columns:['startMs','endMs','actionId'],definitions:TECHNIQUE_ACTIONS.map((a,id)=>({id,name:a.name,
           forward:a.forward||0,reverse:a.reverse||0,steer:a.steer,drift:!!a.drift,boost:!!a.boost})),

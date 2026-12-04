@@ -3,10 +3,13 @@ const WIDTH = 14;
 
 export const zeroWeights = () => Array.from({ length: 3 }, () => Array(WIDTH).fill(0));
 
-export function validateFreeDrive(weights) {
+export function validateFreeDrive(weights, cadence) {
   if (!Array.isArray(weights) || weights.length !== 3 ||
       weights.some(row => !Array.isArray(row) || row.length !== WIDTH || row.some(value => !Number.isFinite(value))))
     throw new Error('无效的整圈自主策略权重');
+  if (cadence !== undefined && (!Number.isInteger(cadence?.hold) || cadence.hold<1 || cadence.hold>9 ||
+      !Number.isInteger(cadence?.recovery) || cadence.recovery<4 || cadence.recovery>38))
+    throw new Error('无效的漂移时序');
 }
 
 const steering = action => [1,3,6,9,12,14,16].includes(action) ? -1
@@ -79,18 +82,37 @@ export function alterApproach(env, observation, scenario) {
   return { progress: env.courseProgress(), inputSpeedKmh: speed, speedKmh: speed * scenario.speedScale, stock: scenario.stock };
 }
 
-// Seeds vary the speed, lookahead curvature and recovery tradeoffs. No track positions enter the policy.
-export function explorationSeeds(weights) {
-  const seeds = [];
-  for (const bias of [-.8, -1.1, -1.4]) {
-    for (const recovery of [-.4, -.8, -1.2]) {
-      const candidate = weights.map(row => row.slice());
-      candidate[0] = [bias, .8, -.65, .3, 0, 1.1, 2, 0, .25, .1, recovery, -.4, 0, -.1];
-      seeds.push(candidate);
-      const withSpray = candidate.map(row => row.slice());
-      withSpray[1] = [-.04, .32, .75, .35, -.9, -1.9, -1.4, 0, .18, .1, -.3, -.3, 0, -1];
-      seeds.push(withSpray);
+// Bounds continuous drift inputs while the optimizer learns the entry state and hold length.
+export function pulseManeuver(base, observation, state, weights, cadence, run) {
+  if (run.remaining > 0) {
+    run.remaining--;
+    return run.direction;
+  }
+  const decision = chooseManeuver(base, observation, state, weights);
+  const isHeldDrift = decision === 3 || decision === 4;
+  if (run.recovery > 0) {
+    run.recovery--;
+    return isHeldDrift ? base : decision;
+  }
+  if (!isHeldDrift) return decision;
+  const curve = observation[12] - observation[8];
+  run.direction = Math.abs(curve)>.055 ? (curve<0 ? 3 : 4) : decision;
+  run.remaining = cadence.hold-1;
+  run.recovery = cadence.recovery;
+  return run.direction;
+}
+
+export function pulseSeeds(weights) {
+  const list=[];
+  for(const threshold of [-1.05,-1.25,-1.45,-1.65]) {
+    for(const hold of [2,4,6,8]) {
+      const candidate=weights.map(row=>row.slice());
+      candidate[0]=[threshold,.8,-.48,.12,0,1.1,2,0,.15,.1,-.1,-.3,0,0];
+      list.push({weights:candidate,cadence:{hold,recovery:14}});
+      const withSpray=candidate.map(row=>row.slice());
+      withSpray[1]=[-.06,.32,.75,.35,-.9,-1.9,-1.4,0,.18,.1,-.3,-.3,0,-1];
+      list.push({weights:withSpray,cadence:{hold,recovery:23}});
     }
   }
-  return seeds;
+  return list;
 }

@@ -209,7 +209,7 @@ export async function createLabServer(options = {}) {
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
         if (isSpecialMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
-        if (config.trainingMode === FREE_DRIVE_MODE) validateFreeDrive(checkpoint.freeDrive?.weights);
+        if (config.trainingMode === FREE_DRIVE_MODE) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
