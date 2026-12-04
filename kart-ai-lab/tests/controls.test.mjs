@@ -31,6 +31,21 @@ test('记录每次实际决策与驾驶指令，不改变物理、观测或模�
   assert.equal(replay.controls.samples.length, sequence.length, '已保存的回放快照不能被 reset 清空');
 });
 
+test('按竞速时间扣分，保留旧模型的兼容性及原始物理', async () => {
+  const config = { ...DEFAULT_CONFIG, maxEpisodeSeconds: 0.128 };
+  const baseline = await createRecordedEnvironment(config);
+  const faster = await createRecordedEnvironment({ ...config, timePenaltyPerSecond: 0.5 });
+  assert.deepEqual(faster.signature, baseline.signature);
+  for (const action of [0, 3]) {
+    const original = baseline.step(action);
+    const adjusted = faster.step(action);
+    assert.deepEqual(adjusted.observation, original.observation);
+    assert.ok(Math.abs(adjusted.reward - original.reward + 0.026) < 1e-9);
+    if (adjusted.done) assert.equal(adjusted.result.reward, faster.replay().result.reward);
+  }
+  assert.ok(Math.abs(faster.replay().result.reward - baseline.replay().result.reward + 0.052) < 1e-9);
+});
+
 test('按键时间轴遵守半开区间；结束松开，64ms 间的切换可以定位', () => {
   const samples = [[0, 64, 1], [64, 128, 2], [128, 144, 3]];
   assert.equal(actionIndexAt(samples, -1), -1);

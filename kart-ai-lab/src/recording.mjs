@@ -4,6 +4,7 @@ import { KartEnvironment, ACTIONS } from './simulator.mjs';
 // Each row covers the actual interval for one decision, including a shortened finish.
 export async function createRecordedEnvironment(config) {
   const env = await KartEnvironment.create(config);
+  const timePenalty = config.timePenaltyPerSecond;
   const reset = env.reset.bind(env), step = env.step.bind(env), replay = env.replay.bind(env);
   const handleCommand = env.vehicle.handleDrivingCommand;
   let samples = [], commands = [], startOffset = 0, captureAt = null;
@@ -20,6 +21,13 @@ export async function createRecordedEnvironment(config) {
     captureAt = start;
     try {
       const result = step(action);
+      if (timePenalty !== undefined) {
+        // Replace the simulator's legacy per-decision penalty with elapsed race time.
+        const adjustment = 0.006 - timePenalty * (env.elapsed - start) / 1000;
+        result.reward += adjustment;
+        env.rewardSum += adjustment;
+        if (result.result) result.result.reward = env.rewardSum;
+      }
       samples.push([start, env.elapsed, action]);
       return result;
     } finally { captureAt = null; }

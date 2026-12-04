@@ -18,6 +18,15 @@ const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'st
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
 
+function validateTrainingConfig(input) {
+  const config = validateConfig(input);
+  const rate = input.timePenaltyPerSecond;
+  if (rate === undefined) return config;
+  if (!Number.isFinite(rate) || rate < 0 || rate > 10)
+    throw new Error('timePenaltyPerSecond 必须是 0–10 之间的数值');
+  return { ...config, timePenaltyPerSecond: rate };
+}
+
 export async function createLabServer(options = {}) {
   const auth = createAuth(options);
   const tasks = new Map(), workers = new Map(), live = new Map(), clients = new Set(), loadedUsers = new Set();
@@ -166,7 +175,7 @@ export async function createLabServer(options = {}) {
       }
       if (req.method === 'POST' && route === '/api/tasks') {
         checkQuota();
-        const input = await body(req), config = validateConfig(input.config || {});
+        const input = await body(req), config = validateTrainingConfig(input.config || {});
         const track = resources.tracks.find(t => t.id === config.trackId);
         if (!track?.available) throw new Error(track?.reason || '赛道不可训练');
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
@@ -183,7 +192,7 @@ export async function createLabServer(options = {}) {
       if (req.method === 'POST' && route === '/api/models/import') {
         checkQuota();
         const input = await body(req), checkpoint = input.checkpoint;
-        const config = validateConfig(checkpoint?.config || {});
+        const config = validateTrainingConfig(checkpoint?.config || {});
         const env = await KartEnvironment.create(config);
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
@@ -267,7 +276,7 @@ export async function createLabServer(options = {}) {
           } else if (input.action === 'resume') {
             checkQuota(false);
             if (worker || task.status === 'queued') throw new Error('任务已经在运行或排队');
-            if (task.steps >= task.config.totalSteps) task.config = validateConfig({ ...task.config, totalSteps: task.config.totalSteps + (input.extraSteps || 50000) });
+            if (task.steps >= task.config.totalSteps) task.config = validateTrainingConfig({ ...task.config, totalSteps: task.config.totalSteps + (input.extraSteps || 50000) });
             patch(task, { status: 'queued', pendingEvaluation: null, message: '等待训练槽位' }); pump();
           } else throw new Error('不支持的任务操作');
           return json(res, publicTask(task));
