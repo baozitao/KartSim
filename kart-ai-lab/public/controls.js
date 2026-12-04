@@ -41,6 +41,7 @@ export function controlDocument(replay, context = {}) {
   if (end !== replay.result.timeMs) throw new Error('按键记录与回放时长不一致，无法导出。');
   return { format: 'kart-ai-actions-v1', source: trace.source, ...context,
     signature: replay.signature, run: replay.run || null, result: replay.result,
+    ...(replay.techniques ? { techniques: replay.techniques } : {}),
     durationMs: end, startOffset: trace.startOffset, keyMapping: KEY_LABELS,
     note: 'AI 实际模拟决策。按键为默认键位的逻辑映射；氮气表示尝试使用，不保证成功。区间为 [startMs, endMs)，零点为起跑，不含 KSV 的 7000ms 倒计时。commands 保留实际发送的驾驶指令。',
     operations };

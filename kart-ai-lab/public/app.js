@@ -72,6 +72,11 @@ function renderTrack() {
 }
 function renderParents() {
   const old = $('parent').value, mode = $('training-mode').value;
+  $('reward-mode').disabled = Boolean(mode);
+  $('guidance').disabled = Boolean(mode);
+  $('reward-mode').title = mode ? '技巧专项使用出弯用时、碰撞及实际触发评分' : '';
+  $('guidance').title = mode ? '技巧专项沿用起始模型的基础驾驶' : '';
+  $('training-form-note').textContent = mode ? '技巧专项按出弯用时、碰撞和实际触发评分' : 'PPO 训练无需 API Key';
   const [referenceId = '', player = '0'] = $('reference').value.split(':');
   const matches = state.tasks.filter(t => (t.config.trainingMode || '') === mode && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
   $('parent').innerHTML = (mode ? '<option value="">请选择技巧专项模型</option>' : '<option value="">全新模型 · 路线引导</option>') + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
@@ -91,7 +96,7 @@ function renderChart() {
   const task = currentTask(), history = task?.history || [];
   $('active-task-label').textContent = task?.name || '等待新任务';
   $('chart-status').textContent = task ? `${labels[task.status]} · ${task.message || ''}${task.lastResult ? ` · 最近推进 ${percentage(task.lastResult.progress)}` : ''}` : '选择地图，开始你的第一个实验';
-  $('chart-loss').textContent = history.length ? `LOSS ${Number(history.at(-1).loss).toFixed(3)} · ${Math.round(task.stepsPerSecond || 0)} 步/秒` : 'PPO · 28 维观测 / 12 个动作';
+  $('chart-loss').textContent = task?.config.trainingMode ? '分段试跑 '+count(task.episodes)+' 次' : history.length ? `LOSS ${Number(history.at(-1).loss).toFixed(3)} · ${Math.round(task.stepsPerSecond || 0)} 步/秒` : 'PPO · 28 维观测 / 12 个动作';
   const timed = history.some(h => h.bestMs != null);
   document.querySelector('.chart-panel .panel-header p').textContent = timed ? '完整评估用时与累计最佳，越低越好。' : '当前展示实际平均每步奖励；完赛后切换为用时曲线。';
   document.querySelector('.legend').innerHTML = timed ? '<span><i class="lime"></i>最佳</span><span><i class="blue"></i>评估中位数</span>' : '<span><i class="lime"></i>平均每步奖励</span>';
@@ -339,7 +344,7 @@ $('train-form').addEventListener('submit', e => {
     const trainingMode = $('training-mode').value;
     if (trainingMode && !parentId) throw new Error('请选择技巧专项的起始模型');
     const [referenceId = '', referencePlayer = '0'] = $('reference').value.split(':');
-    const reward = $('reward-mode').value === 'timed' ? timingReward : {};
+    const reward = trainingMode || $('reward-mode').value === 'timed' ? timingReward : {};
     const task = await api('/api/tasks', { name: $('task-name').value, parentId, parentCheckpoint,
       config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), trainingMode, ...reward } });
     updateTask(task); chooseTask(task.id); liveMode = true; $('live-toggle').textContent = '● 实时中'; toast('训练已加入队列');
