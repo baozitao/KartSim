@@ -14,13 +14,15 @@ const benchmarkOffset=source.progress?.benchmarkOffset ?? referenceReplay?.contr
 let command,driver;
 parentPort.on('message',m=>{if (m.type==='pause'||m.type==='stop') command=m.type;});
 const send=message=>parentPort.postMessage(message);
-const resumed=source.taskId===task.id ? source.progress : task;
+const resumed=task.pendingEvaluation
+  ? readJson(path.join(dir,'latest.json'),null)?.progress ?? task
+  : source.taskId===task.id ? source.progress : task;
 let steps=resumed.steps||0, iteration=resumed.iteration||0, episodes=resumed.episodes||0;
 let bestScore=resumed.bestScore??-Infinity, benchmark=resumed.benchmark??null;
 let bestMs=resumed.bestMs??null, evaluation=resumed.evaluation||null, history=resumed.history||[];
 const began=Date.now(), stats=()=>({steps,iteration,episodes,bestMs,evaluation,history,
   ...(nitroTraining ? { benchmarkOffset, benchmark, bestScore:Number.isFinite(bestScore)?bestScore:null } : {}),
-  trainedMs:(resumed.trainedMs||0)+Date.now()-began});
+  trainedMs:(resumed.trainedMs||0)+(task.pendingEvaluation ? 0 : Date.now()-began)});
 const logProgress=(status,message)=>send({type:'progress',patch:{status,message,...stats(),signature:driver.env.signature}});
 const finalStatus=()=>command==='pause'?'paused':command==='stop'?'stopped':'completed';
 
