@@ -3,15 +3,17 @@ import { createTechniqueEnvironment, TECHNIQUE_ACTIONS } from './technique-envir
 import { FRESH_NITRO_MODE, longDrifts, boostedPhysics, movementReward, practiceStarts, usesFreshPolicy, CONTINUOUS_NITRO_MODE } from './fresh-nitro.mjs';
 import { NitroCycle } from './nitro-cycle.mjs';
 import { MATCHED_DRIFT_MODE, NitroProvenance } from './matched-drift.mjs';
+import { STATE_RACE_MODE } from './state-race-policy.mjs';
 import { DriftTelemetry } from './drift-telemetry.mjs';
 
 // Instrument the environment without changing its physics or checkpoint fingerprint.
 // Each row covers the actual interval for one decision, including a shortened finish.
 export async function createRecordedEnvironment(config) {
+  const stateRace=config.trainingMode===STATE_RACE_MODE;
   const matched=config.trainingMode===MATCHED_DRIFT_MODE;
   const continuous=config.trainingMode===CONTINUOUS_NITRO_MODE;
   const fresh=matched||usesFreshPolicy(config.trainingMode);
-  const provenance=(matched||continuous)?new NitroProvenance():null;
+  const provenance=(matched||continuous||stateRace)?new NitroProvenance():null;
   provenance?.reset();
   const env = await (fresh?createTechniqueEnvironment(config):KartEnvironment.create(config));
   if(provenance) env.nitroProvenance=provenance;
@@ -19,8 +21,8 @@ export async function createRecordedEnvironment(config) {
     ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] : ACTIONS;
   let nitro=null,drift=null,stepCharge=0,sprayCount=0,frameCharge=0,practiceWindow=0;
   if(fresh&&!continuous) env.practiceStarts=practiceStarts(env.track,env.world);
-  if(fresh) {
-    env.signature={...env.signature,rules:FRESH_NITRO_MODE,observation:'route-boost-32-v1',action:'kart-22-duration-v1',actionFrames:'4/12/24'};
+  if(fresh||stateRace) {
+    if(fresh) env.signature={...env.signature,rules:FRESH_NITRO_MODE,observation:'route-boost-32-v1',action:'kart-22-duration-v1',actionFrames:'4/12/24'};
     nitro=new NitroCycle(); drift=new DriftTelemetry();
     const vehicle=env.vehicle, recordPose=env.recordPose.bind(env), observe=env.observe.bind(env);
     if(provenance) {
@@ -46,7 +48,7 @@ export async function createRecordedEnvironment(config) {
       frameCharge+=Math.max(0,this.runtime.pendingGauge-before);
       return value;
     };
-    env.observe=()=>{
+    if(fresh) env.observe=()=>{
       const r=vehicle.runtime, physics=r.physicsState;
       return [...observe(), Math.min(1,vehicle.state.boostTime/4),
         (physics===0||physics===18)&&r.speedSlots[0]===6&&!r.speedSlotDisabled[0]?1:0,
@@ -80,7 +82,7 @@ export async function createRecordedEnvironment(config) {
   };
   env.reset = (offset = 0, practice) => {
     samples = []; commands = []; startOffset = offset;
-    if(fresh){nitro=new NitroCycle();drift=new DriftTelemetry();stepCharge=0;sprayCount=0;frameCharge=0;}
+    if(fresh||stateRace){nitro=new NitroCycle();drift=new DriftTelemetry();stepCharge=0;sprayCount=0;frameCharge=0;}
     provenance?.reset(practice?.stock??0);
     practiceWindow=practice?.trainingWindowMs??0;
     const observation=reset(offset);
@@ -106,10 +108,12 @@ export async function createRecordedEnvironment(config) {
     env.frames=[]; env.poses=[]; env.recordPose(); env.record();
     return env.observe();
   };
-  env.step = action => {
+  env.discardRecording=()=>{ env.frames.length=0; env.poses.length=0; samples.length=0; commands.length=0; };
+  env.step = (action, instant=false) => {
     const start = env.elapsed;
     captureAt = start;
     try {
+      if(stateRace&&instant) env.vehicle.handleDrivingCommand({kind:'instant-acceleration'},{forward:1});
       const extended=fresh?longDrifts[action-TECHNIQUE_ACTIONS.length]:null;
       const distance=fresh?env.previousDistance:0, beforeBoost=fresh?nitro.boostedMs:0;
       stepCharge=0;
@@ -138,7 +142,7 @@ export async function createRecordedEnvironment(config) {
     } finally { captureAt = null; }
   };
   env.replay = (includePoses = true) => ({ ...replay(includePoses),
-    ...(fresh?{actions:actions.map(a=>a.name),techniques:{...nitro.summary(),...drift.summary(),
+    ...((fresh||stateRace)?{actions:actions.map(a=>a.name),techniques:{...nitro.summary(),...drift.summary(),
       nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})}}:{}),
     controls: {
       format: 'kart-ai-controls-v1', source: 'simulator-decisions', complete: includePoses,

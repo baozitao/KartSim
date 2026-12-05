@@ -1,0 +1,108 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import path from 'node:path';
+import { appendFileSync } from 'node:fs';
+import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { createRecordedEnvironment } from './recording.mjs';
+import { Policy, Random, assertCompatible, summarizeEvaluation } from './policy.mjs';
+import { atomicJson, readJson, taskDir } from './storage.mjs';
+import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant } from './state-race-policy.mjs';
+
+const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
+const source=readJson(checkpointFile);
+const progress=!task.pendingEvaluation&&source.taskId===task.id ? source.progress : task;
+const rng=new Random((source.taskId===task.id?progress.randomState:undefined)??config.seed);
+const stateRace=validateStateRace(source.stateRace??defaultStateRace);
+let champion={policy:{format:source.policy.format,weights:source.policy.weights},stateRace};
+let steps=progress.steps??0, iteration=progress.iteration??0, episodes=progress.episodes??0, env;
+let bestMs=progress.bestMs??null, baseline=progress.baseline??null, evaluation=progress.evaluation??null;
+let history=progress.history??[], command;
+const started=Date.now(), pending=task.pendingEvaluation;
+parentPort.on('message',({type})=>{if(type==='pause'||type==='stop') command=type;});
+const stats=()=>({steps,iteration,episodes,bestMs,baseline,evaluation,history,randomState:rng.state,
+  trainedMs:(progress.trainedMs??0)+(pending?0:Date.now()-started)});
+const emit=(status,message,live)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:env.signature},live});
+function save(kind) {
+  atomicJson(path.join(dir,kind+'.json'),{format:'kart-ai-checkpoint-v1',taskId:task.id,
+    signature:env.signature,config,progress:stats(),...champion});
+}
+async function run(candidate,{offset=0,cap=Infinity,capture=false}={}) {
+  const policy=new Policy(config,candidate.policy);
+  let obs=env.reset(offset), instantUses=0;
+  try {
+    while(!env.done&&!command&&env.elapsed<cap) {
+      const {action}=policy.predict(obs,true);
+      const instant=wantsInstant(candidate.stateRace,obs,env.vehicle);
+      obs=env.step(action,instant).observation;
+      if(instant&&env.vehicle.runtime.instantAccelerationActive) instantUses++;
+      if(!capture) { env.discardRecording(); }
+      if(env.steps%128===0) await yieldLoop();
+    }
+    const result={...env.result(),instantUses,offset};
+    return {result,replay:capture?{...env.replay(),result,run:{phase:pending?'model-run':'evaluation',
+      checkpoint:pending?.checkpoint??'latest',trainingSteps:pending?source.progress.steps:steps,
+      iteration:pending?source.progress.iteration:iteration,recordedAt:new Date().toISOString()}}:null};
+  } finally { policy.dispose(); }
+}
+async function verify() {
+  emit('evaluating','正在复测固定发车点和两个偏移起点');
+  const centre=await run(champion,{capture:true});
+  if(command) return;
+  const results=[{...centre.result,scenario:'标准发车'}];
+  for(const offset of [-.4,.4]) {
+    const {result}=await run(champion,{offset});
+    if(command) return;
+    results.push({...result,scenario:`发车偏移 ${offset} 米`});
+  }
+  if(!baseline) baseline=results;
+  evaluation={...summarizeEvaluation(results),atSteps:steps,episodes:results,baseline,comparable:results[0]};
+  atomicJson(path.join(dir,'latest-replay.json'),centre.replay);
+  if(!pending&&centre.result.completed&&centre.result.timeMs===bestMs)
+    atomicJson(path.join(dir,'best-replay.json'),{...centre.replay,run:{...centre.replay.run,checkpoint:'best'}});
+  return centre.replay;
+}
+try {
+  env=await createRecordedEnvironment(config);
+  assertCompatible(source,env.signature);
+  if(pending) {
+    const replay=await verify();
+    parentPort.postMessage({type:'done',patch:{...stats(),pendingEvaluation:null,
+      status:command==='pause'?'paused':command?'stopped':pending.returnStatus,message:command?'复测已中断':'复测已完成',
+      ...(replay?{lastRun:{...replay.run,result:replay.result}}:{})}});
+  } else {
+    if(!baseline) {
+      const initial=await verify();
+      if(initial?.result.completed) {
+        bestMs=initial.result.timeMs;
+        atomicJson(path.join(dir,'best-replay.json'),{...initial,run:{...initial.run,checkpoint:'best'}});
+        save('best');
+      }
+      save('latest');
+    }
+    while(steps<config.totalSteps&&!command) {
+      const candidate=perturbStateRace(champion,rng,iteration);
+      const {result}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+16});
+      if(command) break;
+      steps+=result.steps;iteration++;episodes++;
+      const improved=result.completed&&(bestMs===null||result.timeMs<bestMs);
+      if(improved) {
+        const verified=await run(candidate,{capture:true});
+        if(command) break;
+        if(!verified.result.completed||verified.result.timeMs!==result.timeMs)
+          throw new Error('候选策略的整场回放未能复现实测成绩');
+        champion=candidate;bestMs=result.timeMs;
+        atomicJson(path.join(dir,'best-replay.json'),{...verified.replay,run:{...verified.replay.run,checkpoint:'best'}});
+        save('best');
+      }
+      appendFileSync(path.join(dir,'state-race-trials.jsonl'),JSON.stringify({iteration,steps,result,improved})+'\n');
+      history.push({iteration,steps,evalBestMs:result.completed?result.timeMs:null,bestMs});
+      if(history.length>1000) history=history.slice(-1000);
+      save('latest');
+      emit('running',improved?'整场实测更快，已保存策略':'正在用整场驾驶反馈探索新策略');
+    }
+    if(!command) await verify();
+    save('latest');
+    parentPort.postMessage({type:'done',patch:{...stats(),
+      status:command==='pause'?'paused':command?'stopped':'completed',message:command?'已保存最快策略':'训练与固定条件复测已完成'}});
+  }
+} catch(error) { parentPort.postMessage({type:'error',message:error.message}); }
+finally { parentPort.close(); }

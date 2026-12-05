@@ -20,6 +20,7 @@ import { FreshPolicy } from './fresh-policy.mjs';
 import { MATCHED_DRIFT_MODE } from './matched-drift.mjs';
 import { FRESH_NITRO_MODE, CONTINUOUS_NITRO_MODE, usesFreshPolicy } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
+import { STATE_RACE_MODE, validateStateRace } from './state-race-policy.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
@@ -32,9 +33,9 @@ const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE 
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
-  if (input.trainingMode && !isSpecialMode(input.trainingMode) && !isFreshMode(input.trainingMode))
+  if (input.trainingMode && !isSpecialMode(input.trainingMode) && !isFreshMode(input.trainingMode) && input.trainingMode!==STATE_RACE_MODE)
     throw new Error('不支持的训练模式');
-  if (isSpecialMode(input.trainingMode) || isFreshMode(input.trainingMode)) config.trainingMode = input.trainingMode;
+  if (isSpecialMode(input.trainingMode) || isFreshMode(input.trainingMode) || input.trainingMode===STATE_RACE_MODE) config.trainingMode = input.trainingMode;
   if(isFreshMode(config.trainingMode) && config.referenceId) throw new Error('从零训练不使用玩家录像');
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
@@ -88,7 +89,7 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        const workerFile = task.config.trainingMode===MATCHED_DRIFT_MODE ? './matched-drift-worker.mjs' : [FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
+        const workerFile = task.config.trainingMode===STATE_RACE_MODE ? './state-race-worker.mjs' : task.config.trainingMode===MATCHED_DRIFT_MODE ? './matched-drift-worker.mjs' : [FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
@@ -199,7 +200,7 @@ export async function createLabServer(options = {}) {
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
         if (config.referenceId) await KartEnvironment.create(config);
         const parent = {};
-        if ((isSpecialMode(config.trainingMode)||config.trainingMode===MATCHED_DRIFT_MODE) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
+        if ((isSpecialMode(config.trainingMode)||config.trainingMode===MATCHED_DRIFT_MODE||config.trainingMode===STATE_RACE_MODE) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
         if (input.parentId) {
           const source = getTask(input.parentId);
           if (source.config.trainingMode !== config.trainingMode &&
@@ -208,7 +209,8 @@ export async function createLabServer(options = {}) {
               !(config.trainingMode === EXIT_DRIVE_MODE && source.config.trainingMode === FREE_DRIVE_MODE) &&
               !(config.trainingMode === BRANCH_EXIT_MODE && source.config.trainingMode === EXIT_DRIVE_MODE) &&
               !(config.trainingMode===MATCHED_DRIFT_MODE&&source.config.trainingMode===FRESH_NITRO_MODE) &&
-              !(config.trainingMode===CONTINUOUS_NITRO_MODE&&isFreshMode(source.config.trainingMode)))
+              !(config.trainingMode===CONTINUOUS_NITRO_MODE&&isFreshMode(source.config.trainingMode)) &&
+              !(config.trainingMode===STATE_RACE_MODE&&(!source.config.trainingMode||isTechniqueMode(source.config.trainingMode))))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
@@ -221,10 +223,11 @@ export async function createLabServer(options = {}) {
         const input = await body(req), checkpoint = input.checkpoint;
         const config = validateTrainingConfig(checkpoint?.config || {});
         if (isSpecialMode(config.trainingMode)) validateTechnique(checkpoint.technique, config);
+        if (config.trainingMode===STATE_RACE_MODE) checkpoint.stateRace=validateStateRace(checkpoint.stateRace);
         if ([FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
         if ([EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateExitWeights(checkpoint.freeDrive?.exitWeights);
         if (config.trainingMode === BRANCH_EXIT_MODE) validateBranchPolicy(checkpoint.freeDrive?.branchPolicy);
-        const env = await (isFreshMode(config.trainingMode)?createRecordedEnvironment(config):KartEnvironment.create(config));
+        const env = await (isFreshMode(config.trainingMode)||config.trainingMode===STATE_RACE_MODE?createRecordedEnvironment(config):KartEnvironment.create(config));
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
         const policy = new (isFreshMode(config.trainingMode)?FreshPolicy:Policy)(config, checkpoint.policy); policy.dispose();
