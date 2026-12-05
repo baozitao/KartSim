@@ -22,6 +22,7 @@ let steps=progress.steps??0, iteration=progress.iteration??0, episodes=progress.
 let bestMs=progress.bestMs??null, baseline=progress.baseline??null, evaluation=progress.evaluation??null;
 let history=progress.history??[], command;
 const started=Date.now(), pending=task.pendingEvaluation;
+const strategyRevision=1;
 parentPort.on('message',({type})=>{if(type==='pause'||type==='stop') command=type;});
 const stats=()=>({steps,iteration,episodes,bestMs,baseline,evaluation,history,randomState:rng.state,
   trainedMs:(progress.trainedMs??0)+(pending?0:Date.now()-started)});
@@ -30,7 +31,7 @@ function save(kind) {
   atomicJson(path.join(dir,kind+'.json'),{format:'kart-ai-checkpoint-v1',taskId:task.id,
     signature:env.signature,config,progress:stats(),...champion});
 }
-async function run(candidate,{offset=0,cap=Infinity,capture=false}={}) {
+async function run(candidate,{offset=0,cap=Infinity,capture=false,evaluating=false}={}) {
   const policy=planner?null:new Policy(config,candidate.policy);
   const predict=planner?compileDrivingPolicy(candidate.policy,config.guidance):observation=>policy.predict(observation,true).action;
   const state={nextPreview:0};
@@ -46,23 +47,23 @@ async function run(candidate,{offset=0,cap=Infinity,capture=false}={}) {
       if(!capture) { env.discardRecording(); }
       if(planner&&env.elapsed>=nextUpdate) {
         nextUpdate+=12000;
-        emit(capture?'evaluating':'running',`物理预演已推进至 ${Math.floor(env.result().progress*100)}%`);
+        emit(evaluating?'evaluating':'running',`物理预演已推进至 ${Math.floor(env.result().progress*100)}%`);
         await yieldLoop();
       } else if(env.steps%128===0) await yieldLoop();
     }
     const result={...env.result(),instantUses,miniUses,offset};
     return {result,replay:capture?{...env.replay(),result,run:{phase:pending?'model-run':'evaluation',
       checkpoint:pending?.checkpoint??'latest',trainingSteps:pending?source.progress.steps:steps,
-      iteration:pending?source.progress.iteration:iteration,recordedAt:new Date().toISOString()}}:null};
+      iteration:pending?source.progress.iteration:iteration,strategyRevision,recordedAt:new Date().toISOString()}}:null};
   } finally { policy?.dispose(); }
 }
 async function verify(offsets=[-.4,.4]) {
   emit('evaluating',offsets.length?'正在复测固定发车点和两个偏移起点':'正在复测固定发车点');
-  const centre=await run(champion,{capture:true});
+  const centre=await run(champion,{capture:true,evaluating:true});
   if(command) return;
   const results=[{...centre.result,scenario:'标准发车'}];
   for(const offset of offsets) {
-    const {result}=await run(champion,{offset});
+    const {result}=await run(champion,{offset,evaluating:true});
     if(command) return;
     results.push({...result,scenario:`发车偏移 ${offset} 米`});
   }
@@ -73,6 +74,18 @@ async function verify(offsets=[-.4,.4]) {
     atomicJson(path.join(dir,'best-replay.json'),{...centre.replay,run:{...centre.replay.run,checkpoint:'best'}});
   return centre.replay;
 }
+function reuseConfirmedBaseline() {
+  if(task.parentCheckpoint!=='best'||source.taskId!==task.parentId||
+      source.config.trainingMode!==config.trainingMode||source.config.guidance!==config.guidance) return null;
+  const replay=readJson(path.join(taskDir(task.parentId),'best-replay.json'),null);
+  if(!replay?.result?.completed||replay.run?.strategyRevision!==strategyRevision||
+      replay.controls?.startOffset!==0||replay.result.timeMs!==source.progress.bestMs||
+      replay.result.timeMs>config.maxEpisodeSeconds*1000) return null;
+  if(Object.keys(env.signature).some(key=>JSON.stringify(replay.signature?.[key])!==JSON.stringify(env.signature[key]))) return null;
+  baseline=[{...replay.result,scenario:'标准发车'}];
+  return {...replay,run:{...replay.run,sourceTask:task.parentId,trainingSteps:0,iteration:0}};
+}
+
 try {
   env=await createRecordedEnvironment(config);
   assertCompatible(source,env.signature);
@@ -84,7 +97,7 @@ try {
       ...(replay?{lastRun:{...replay.run,result:replay.result}}:{})}});
   } else {
     if(!baseline) {
-      const initial=await verify(preview?[]:undefined);
+      const initial=reuseConfirmedBaseline()??await verify(preview?[]:undefined);
       if(initial?.result.completed) {
         bestMs=initial.result.timeMs;
         atomicJson(path.join(dir,'best-replay.json'),{...initial,run:{...initial.run,checkpoint:'best'}});

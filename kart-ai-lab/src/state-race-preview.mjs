@@ -105,7 +105,11 @@ export async function createRacePreview(config) {
       return forecast.done?released:drive(released,steerWithThrottle(predict(released)),1);
     };
     let chosen=options[0], best=-Infinity;
+    const tried=new Set();
     for(const option of options) {
+      const key=option[0]*64+option[1];
+      if(tried.has(key)) continue;
+      tried.add(key);
       overflow=0;
       earned=env.nitroProvenance?.pendingEarnedGauge??0;
       restoreDrivingState(forecast,snapshot);
