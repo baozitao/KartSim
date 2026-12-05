@@ -28,6 +28,10 @@ import { controlDocument, controlsCsv } from '../public/controls.js';
 const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'stopping']);
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
+const workerHeapMb = Number(process.env.KART_AI_WORKER_HEAP_MB);
+const resourceLimits = Number.isInteger(workerHeapMb) && workerHeapMb > 0
+  ? { maxOldGenerationSizeMb: workerHeapMb }
+  : undefined;
 
 const isFreshMode=mode=>usesFreshPolicy(mode)||mode===MATCHED_DRIFT_MODE;
 const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE || mode === EXIT_DRIVE_MODE || mode === BRANCH_EXIT_MODE;
@@ -101,6 +105,7 @@ export async function createLabServer(options = {}) {
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
+          resourceLimits,
           execArgv: ['--import', fileURLToPath(new URL('./bootstrap.mjs', import.meta.url))] });
       } catch (e) { patch(task, { status: 'failed', message: e.message }); return; }
       workers.set(task.id, worker);
