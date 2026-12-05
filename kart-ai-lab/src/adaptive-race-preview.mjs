@@ -4,7 +4,7 @@ import { snapshotDrivingState, restoreDrivingState } from './state-race-preview.
 import { wantsInstant } from './state-race-policy.mjs';
 import { createFuelForecast, createPaceForecast } from './fuel-forecast.mjs';
 
-const profileChanges = [
+export const profileChanges = [
   {},
   { fuel: 13, remaining: .72, wall: 36, overflow: 14, longDriftFrames: 27, horizon: 1440 },
   { fuel: 21, remaining: .78, wall: 50, overflow: 12, longDriftFrames: 32 },

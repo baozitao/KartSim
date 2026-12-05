@@ -8,6 +8,17 @@ export const defaultPreview=Object.freeze({horizon:1616,hazard:.7,cooldown:368,f
 const previewFields=[['horizon',640,1920,256],['hazard',.4,.9,.14],['cooldown',160,640,128],
   ['fuel',3,55,15],['wall',10,80,20],['overflow',0,40,12],['remaining',0,1.2,.3],['longDriftFrames',20,48,10]];
 
+function validateBranchSearch(settings) {
+  const {stride,lookahead,searchWidth,styles,wallMs,fuelMs,mix}=settings??{};
+  if (![[stride,100,350],[lookahead,400,900],[searchWidth,2,5],[styles,4,6]]
+    .every(([value,min,max])=>Number.isInteger(value)&&value>=min&&value<=max) ||
+    searchWidth>styles || ![[wallMs,0,600],[fuelMs,0,600],[mix,0,1]]
+      .every(([value,min,max])=>Number.isFinite(value)&&value>=min&&value<=max)) {
+    throw new Error('无效的多阶段驾驶搜索参数');
+  }
+  return {stride,lookahead,searchWidth,styles,wallMs,fuelMs,mix};
+}
+
 export function validatePreview(input) {
   const settings=input?{overflow:0,remaining:0,longDriftFrames:defaultPreview.longDriftFrames,...input}:null;
   if(!settings||previewFields.some(([key,min,max])=>!Number.isFinite(settings[key])||settings[key]<min||settings[key]>max))
@@ -21,11 +32,14 @@ export function validatePreview(input) {
     throw new Error('前方集气预测需要启用实时驾驶策略');
   if(settings.paceForecast!==undefined&&settings.fuelForecast===undefined)
     throw new Error('路段耗时预测需要集气预测');
+  if(settings.branchSearch!==undefined&&settings.paceForecast===undefined)
+    throw new Error('多阶段驾驶搜索需要路段耗时预测');
   return {...Object.fromEntries(previewFields.map(([key])=>[key,settings[key]])),
     mini:settings.mini??false,sustainedDrift:settings.sustainedDrift??false,startBooster:settings.startBooster??false,
     adaptiveStyle:settings.adaptiveStyle??false,
     ...(settings.fuelForecast===undefined?{}:{fuelForecast:validateFuelForecast(settings.fuelForecast)}),
-    ...(settings.paceForecast===undefined?{}:{paceForecast:validatePaceForecast(settings.paceForecast)})};
+    ...(settings.paceForecast===undefined?{}:{paceForecast:validatePaceForecast(settings.paceForecast)}),
+    ...(settings.branchSearch===undefined?{}:{branchSearch:validateBranchSearch(settings.branchSearch)})};
 }
 
 const fields = [

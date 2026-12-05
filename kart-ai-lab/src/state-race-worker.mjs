@@ -10,6 +10,7 @@ import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, ST
 
 import { compileDrivingPolicy, createRacePreview } from './state-race-preview.mjs';
 import { createAdaptiveRacePreview } from './adaptive-race-preview.mjs';
+import { createBranchRacePreview } from './branch-race-preview.mjs';
 import { canUpgradeStockSetup } from './technique-environment.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
@@ -116,7 +117,8 @@ try {
   } else assertCompatible(source,env.signature);
   if(preview) {
     planner=await createRacePreview(config);
-    if(champion.preview.adaptiveStyle) adaptivePlanner=await createAdaptiveRacePreview(config,planner);
+    if(champion.preview.branchSearch) adaptivePlanner=await createBranchRacePreview(config,planner);
+    else if(champion.preview.adaptiveStyle) adaptivePlanner=await createAdaptiveRacePreview(config,planner);
   }
   if(pending) {
     const replay=await verify(preview?[]:undefined);
