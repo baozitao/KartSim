@@ -252,3 +252,13 @@ test('fuel and pace forecasts validate their shapes and estimate upcoming race c
   assert.deepEqual(validatePreview({...preview,paceForecast:pace,racingLine,
     branchSearch:{...branchSearch,styles:7}}).racingLine,racingLine);
 });
+
+
+test('opening drift settings survive checkpoint validation without changing old checkpoints', () => {
+  const launchTune={minSpeed:135,fuel:28,pending:.55,cooldown:160,horizon:1808,durations:[3,6,9,13,21,29],used:2};
+  const checkpoint=validatePreview({...defaultPreview,launchTune});
+  assert.deepEqual(checkpoint.launchTune,launchTune);
+  assert.equal(validatePreview(defaultPreview).launchTune,undefined);
+  assert.throws(()=>validatePreview({...defaultPreview,launchTune:{...launchTune,durations:[0]}}),/起步漂移/);
+  assert.throws(()=>validatePreview({...defaultPreview,launchTune:{...launchTune,horizon:1809}}),/起步漂移/);
+});

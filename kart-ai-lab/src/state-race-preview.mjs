@@ -91,8 +91,10 @@ export async function createRacePreview(config) {
       run.miniPending=false;
       return [steerWithThrottle(base),1,true];
     }
+    const opening = preview.launchTune && env.elapsed < 7200 && env.vehicle.runtime.resultBoosterCount === 0
+      ? preview.launchTune : null;
     const canMini=preview.mini&&miniReady(env);
-    if((env.elapsed<run.nextPreview&&!canMini)||env.vehicle.displaySpeedKmh()<=150) return [base,4];
+    if((env.elapsed<run.nextPreview&&!canMini)||env.vehicle.displaySpeedKmh()<=(opening?.minSpeed??150)) return [base,4];
 
     const runtime=env.vehicle.runtime, wall=Math.min(observation[20],observation[21],observation[22]);
     const corner=wall<preview.hazard||Math.abs(observation[10]-observation[8])>.13;
@@ -132,6 +134,14 @@ export async function createRacePreview(config) {
     if(linePressure>0&&racingLine&&Math.abs(probeLine(env).lateral)>1.2&&env.vehicle.displaySpeedKmh()>160)
       options.push([0,8],[0,14],[1,12],[2,12],[1,18],[2,18]);
 
+    if (opening) {
+      options.push([0,2],[0,8],[1,3],[2,3],[1,8],[2,8]);
+      if (runtime.driftDecay<=0||runtime.activeDrift) {
+        for (const duration of opening.durations) options.push([3,duration],[4,duration]);
+      }
+      if (ready) options.push([5,2],[6,2],[7,2]);
+    }
+
     let snapshot;
     const start=env.elapsed, startProgress=env.courseProgress(), crashes=runtime.resultCrashCount;
     const drive=(obs,action,frames)=>{
@@ -155,11 +165,12 @@ export async function createRacePreview(config) {
     let chosen=options[0], best=-Infinity;
     const tried=new Set();
     const cache=run.forecastCache;
+    const horizon = opening?.horizon ?? preview.horizon;
     for(const option of options) {
       const key=option[0]*64+option[1];
       if(tried.has(key)) continue;
       tried.add(key);
-      const cacheKey=cache?`${run.forecastPath}:${preview.horizon}:${Number(preview.mini)}:${Number(realizeFuel)}:${key}`:'';
+      const cacheKey=cache?`${run.forecastPath}:${horizon}:${Number(preview.mini)}:${Number(realizeFuel)}:${key}`:'';
       let outcome=cache?.leaves.get(cacheKey);
       if(!outcome) {
         overflow=0;
@@ -168,8 +179,8 @@ export async function createRacePreview(config) {
         restoreDrivingState(forecast,snapshot);
         const [action,frames]=option;
         let obs=action<0?burst(observation):drive(observation,action,frames);
-        while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
-          const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
+        while(!forecast.done&&forecast.elapsed-start<horizon) {
+          const left=Math.round((horizon-forecast.elapsed+start)/16);
           if(preview.mini&&(action===3||action===4||action===16||action===17)&&left>=2&&miniReady(forecast)) obs=burst(obs);
           else {
             const cadence=realizeFuel?(preview.mini?12:8):(preview.mini?16:12);
@@ -189,12 +200,12 @@ export async function createRacePreview(config) {
           walls:vehicle.runtime.resultCrashCount-crashes,failed:forecast.done&&forecast.reason!=='finished'};
         cache?.leaves.set(cacheKey,outcome);
       }
-      const stock=outcome.stock+preview.remaining*outcome.chargeInUse+.22*outcome.recoverable;
-      const score=outcome.advance+outcome.speed*.22+preview.fuel*stock+outcome.sprays*.65
+      const stock=outcome.stock+preview.remaining*outcome.chargeInUse+(opening?.pending??.22)*outcome.recoverable;
+      const score=outcome.advance+outcome.speed*.22+(opening?.fuel??preview.fuel)*stock+outcome.sprays*(opening?.used??.65)
         -linePressure*outcome.lineCost-preview.overflow*outcome.overflow-preview.wall*outcome.walls-(outcome.failed?500:0);
       if(score>best+1e-7) { best=score; chosen=option; }
     }
-    run.nextPreview=env.elapsed+preview.cooldown+(corner?0:160);
+    run.nextPreview=env.elapsed+(opening ? opening.cooldown : (preview.cooldown+(corner?0:160)));
     if(chosen[0]>=0) return chosen;
     run.miniPending=true;
     return [11,1];

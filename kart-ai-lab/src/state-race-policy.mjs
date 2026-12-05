@@ -20,6 +20,19 @@ function validateBranchSearch(settings, racingLine) {
   return {stride,lookahead,searchWidth,styles,wallMs,fuelMs,mix};
 }
 
+function validateLaunchTune(options) {
+  const { minSpeed, fuel, pending, cooldown, horizon, durations, used } = options ?? {};
+  const ranges = [[minSpeed, 60, 220], [fuel, 3, 55], [pending, 0, 1],
+    [cooldown, 80, 640], [horizon, 640, 2400], [used, 0, 10]];
+  if (ranges.some(([value, min, max]) => !Number.isFinite(value) || value < min || value > max) ||
+      cooldown % 16 || horizon % 16 ||
+      !Array.isArray(durations) || durations.length < 1 || durations.length > 8 ||
+      durations.some(frames => !Number.isInteger(frames) || frames < 2 || frames > 48)) {
+    throw new Error('无效的起步漂移策略参数');
+  }
+  return { minSpeed, fuel, pending, cooldown, horizon, durations, used };
+}
+
 export function validatePreview(input) {
   const settings=input?{overflow:0,remaining:0,longDriftFrames:defaultPreview.longDriftFrames,...input}:null;
   if(!settings||previewFields.some(([key,min,max])=>!Number.isFinite(settings[key])||settings[key]<min||settings[key]>max))
@@ -43,7 +56,8 @@ export function validatePreview(input) {
     ...(settings.fuelForecast===undefined?{}:{fuelForecast:validateFuelForecast(settings.fuelForecast)}),
     ...(settings.paceForecast===undefined?{}:{paceForecast:validatePaceForecast(settings.paceForecast)}),
     ...(settings.branchSearch===undefined?{}:{branchSearch:validateBranchSearch(settings.branchSearch,settings.racingLine)}),
-    ...(settings.racingLine===undefined?{}:{racingLine:validateRacingLine(settings.racingLine)})};
+    ...(settings.racingLine===undefined?{}:{racingLine:validateRacingLine(settings.racingLine)}),
+    ...(settings.launchTune===undefined?{}:{launchTune:validateLaunchTune(settings.launchTune)})};
 }
 
 const fields = [
