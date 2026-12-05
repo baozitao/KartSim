@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { NitroProvenance, delayedCredit } from '../src/matched-drift.mjs';
+
+test('spending starter stock does not receive drift credit; credit follows the queued bottle',()=>{
+  const trace=new NitroProvenance();
+  trace.reset(1); trace.commit(500); trace.fill(true,3900);
+  trace.consume(1); assert.equal(trace.creditedUses,0);
+  trace.consume(2); assert.equal(trace.creditedUses,1);
+  trace.fill(true,3900); trace.consume(3); assert.equal(trace.creditedUses,1);
+});
+
+test('delayed credit requires the drift bottle to be used and an actual progress gain',()=>{
+  const grip={distance:200,collisions:0};
+  assert.equal(delayedCredit(grip,{distance:207,collisions:0,driftBottlesUsed:1}),7);
+  assert.equal(delayedCredit(grip,{distance:207,collisions:0,driftBottlesUsed:0}),0);
+  assert.equal(delayedCredit(grip,{distance:207,collisions:1,driftBottlesUsed:1}),0);
+  assert.equal(delayedCredit(grip,{distance:198,collisions:0,driftBottlesUsed:1}),0);
+});

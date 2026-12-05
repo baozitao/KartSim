@@ -3,6 +3,7 @@ import { guideAction } from './simulator.mjs';
 import { TECHNIQUE_ACTIONS } from './technique-environment.mjs';
 import { nitroStateSize, longDrifts, boostActions } from './fresh-nitro.mjs';
 
+import { chosenDrift, validateMatchedDrift } from './matched-drift.mjs';
 import { Random } from './policy.mjs';
 
 export function computeGAE(samples, bootstrapValue, gamma = 0.99, lambda = 0.95) {
@@ -23,6 +24,8 @@ export function computeGAE(samples, bootstrapValue, gamma = 0.99, lambda = 0.95)
 let policySerial = 0;
 export class FreshPolicy {
   constructor(config, checkpoint) {
+    this.matchedDrift=checkpoint?.matchedDrift??[];
+    validateMatchedDrift(this.matchedDrift);
     this.config = config; this.rng = new Random(config.seed);
     this.prefix = `p${policySerial++}_`;
     this.variables = [];
@@ -66,6 +69,7 @@ export class FreshPolicy {
         let choice = this.rng.next(); action = probabilities.length - 1;
         for (let i = 0; i < probabilities.length; i++) { choice -= probabilities[i]; if (choice <= 0) { action = i; break; } }
       }
+      if(deterministic) action=chosenDrift(observation,this.matchedDrift)??action;
       return { action, logProb: Math.log(Math.max(probabilities[action], 1e-10)), value: out.value.dataSync()[0] };
     });
   }
@@ -114,7 +118,7 @@ export class FreshPolicy {
     const optimizer = opt.map(w => ({ name: w.name.replace(this.prefix, 'policy_'), shape: w.tensor.shape, values: Array.from(w.tensor.dataSync()) }));
     // Adam owns its moment tensors; only the freshly allocated iteration scalar is ours.
     if (opt[0]?.name === 'iter') opt[0].tensor.dispose();
-    return { format: 'kart-ai-policy-v1', rngState: this.rng.state,
+    return { format: 'kart-ai-policy-v1', rngState: this.rng.state, ...(this.matchedDrift.length?{matchedDrift:this.matchedDrift}:{}),
       weights: this.variables.map(v => ({ shape: v.shape, values: Array.from(v.dataSync()) })), optimizer };
   }
 

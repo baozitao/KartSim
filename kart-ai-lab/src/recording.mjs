@@ -2,12 +2,16 @@ import { KartEnvironment, ACTIONS } from './simulator.mjs';
 import { createTechniqueEnvironment, TECHNIQUE_ACTIONS } from './technique-environment.mjs';
 import { FRESH_NITRO_MODE, longDrifts, boostedPhysics, movementReward, practiceStarts } from './fresh-nitro.mjs';
 import { NitroCycle } from './nitro-cycle.mjs';
+import { MATCHED_DRIFT_MODE, NitroProvenance } from './matched-drift.mjs';
 import { DriftTelemetry } from './drift-telemetry.mjs';
 
 // Instrument the environment without changing its physics or checkpoint fingerprint.
 // Each row covers the actual interval for one decision, including a shortened finish.
 export async function createRecordedEnvironment(config) {
-  const fresh=config.trainingMode===FRESH_NITRO_MODE;
+  const matched=config.trainingMode===MATCHED_DRIFT_MODE;
+  const fresh=matched||config.trainingMode===FRESH_NITRO_MODE;
+  const provenance=matched?new NitroProvenance():null;
+  provenance?.reset();
   const env = await (fresh?createTechniqueEnvironment(config):KartEnvironment.create(config));
   const actions=fresh ? [...TECHNIQUE_ACTIONS,...longDrifts.map(({action,frames})=>({
     ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] : ACTIONS;
@@ -17,6 +21,22 @@ export async function createRecordedEnvironment(config) {
     env.signature={...env.signature,rules:FRESH_NITRO_MODE,observation:'route-boost-32-v1',action:'kart-22-duration-v1',actionFrames:'4/12/24'};
     nitro=new NitroCycle(); drift=new DriftTelemetry();
     const vehicle=env.vehicle, recordPose=env.recordPose.bind(env), observe=env.observe.bind(env);
+    if(provenance) {
+      const commit=vehicle.commitDriftGauge, inventory=vehicle.updateModeInventory;
+      vehicle.commitDriftGauge=function(...args) {
+        const before=this.runtime.committedGauge;
+        const value=commit.apply(this,args);
+        provenance.commit(this.runtime.committedGauge-before);
+        return value;
+      };
+      vehicle.updateModeInventory=function(...args) {
+        provenance.consume(this.runtime.resultBoosterCount);
+        const stock=this.state.nitro;
+        const full=inventory.apply(this,args);
+        if(full) provenance.fill(this.state.nitro>stock,this.tuning.driftMaxGauge);
+        return full;
+      };
+    }
     const accumulate=vehicle.accumulateDriftGauge;
     vehicle.accumulateDriftGauge=function(...args) {
       const before=this.runtime.pendingGauge;
@@ -44,7 +64,8 @@ export async function createRecordedEnvironment(config) {
       nitro.frame(env.elapsed,boostedPhysics(r.physicsState));
     };
     const result=env.result.bind(env);
-    env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount});
+    env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount,
+      ...(provenance?{driftBottlesUsed:provenance.creditedUses}:{})});
   }
   const timePenalty = config.timePenaltyPerSecond;
   const reset = env.reset.bind(env), step = env.step.bind(env), replay = env.replay.bind(env);
@@ -58,6 +79,7 @@ export async function createRecordedEnvironment(config) {
   env.reset = (offset = 0, practice) => {
     samples = []; commands = []; startOffset = offset;
     if(fresh){nitro=new NitroCycle();drift=new DriftTelemetry();stepCharge=0;sprayCount=0;frameCharge=0;}
+    provenance?.reset(practice?.stock??0);
     practiceWindow=practice?.trainingWindowMs??0;
     const observation=reset(offset);
     if(!fresh||!practice) return observation;
@@ -115,7 +137,7 @@ export async function createRecordedEnvironment(config) {
   };
   env.replay = (includePoses = true) => ({ ...replay(includePoses),
     ...(fresh?{actions:actions.map(a=>a.name),techniques:{...nitro.summary(),...drift.summary(),
-      nitro:env.vehicle.runtime.resultBoosterCount}}:{}),
+      nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?{driftBottlesUsed:provenance.creditedUses}:{})}}:{}),
     controls: {
       format: 'kart-ai-controls-v1', source: 'simulator-decisions', complete: includePoses,
       startOffset, columns: ['startMs', 'endMs', 'actionId'],

@@ -17,6 +17,7 @@ import { BRANCH_EXIT_MODE, validateBranchPolicy } from './branch-exit.mjs';
 import { EXIT_DRIVE_MODE, validateExitWeights } from './exit-control.mjs';
 import { FREE_DRIVE_MODE, validateFreeDrive } from './free-drive.mjs';
 import { FreshPolicy } from './fresh-policy.mjs';
+import { MATCHED_DRIFT_MODE } from './matched-drift.mjs';
 import { FRESH_NITRO_MODE } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
@@ -26,14 +27,15 @@ const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'st
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
 
+const isFreshMode=mode=>mode===FRESH_NITRO_MODE||mode===MATCHED_DRIFT_MODE;
 const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE || mode === EXIT_DRIVE_MODE || mode === BRANCH_EXIT_MODE;
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
-  if (input.trainingMode && !isSpecialMode(input.trainingMode) && input.trainingMode!==FRESH_NITRO_MODE)
+  if (input.trainingMode && !isSpecialMode(input.trainingMode) && !isFreshMode(input.trainingMode))
     throw new Error('不支持的训练模式');
-  if (isSpecialMode(input.trainingMode) || input.trainingMode===FRESH_NITRO_MODE) config.trainingMode = input.trainingMode;
-  if(config.trainingMode===FRESH_NITRO_MODE && config.referenceId) throw new Error('从零训练不使用玩家录像');
+  if (isSpecialMode(input.trainingMode) || isFreshMode(input.trainingMode)) config.trainingMode = input.trainingMode;
+  if(isFreshMode(config.trainingMode) && config.referenceId) throw new Error('从零训练不使用玩家录像');
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
   if (!Number.isFinite(rate) || rate < 0 || rate > 10)
@@ -86,7 +88,7 @@ export async function createLabServer(options = {}) {
       let worker;
       live.delete(task.id);
       try {
-        const workerFile = [FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
+        const workerFile = task.config.trainingMode===MATCHED_DRIFT_MODE ? './matched-drift-worker.mjs' : [FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(task.config.trainingMode) ? './free-drive-worker.mjs' : isTechniqueMode(task.config.trainingMode) ? './technique-worker.mjs' :
           task.pendingEvaluation ? './evaluation-worker.mjs' : './worker.mjs';
         worker = new Worker(new URL(workerFile, import.meta.url), { workerData: { task, checkpointFile },
           env: { ...process.env, KART_AI_DATA: dataDirectory() },
@@ -197,14 +199,15 @@ export async function createLabServer(options = {}) {
         // Validate the reference before queueing, so a wrong map/rider fails in the form.
         if (config.referenceId) await KartEnvironment.create(config);
         const parent = {};
-        if (isSpecialMode(config.trainingMode) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
+        if ((isSpecialMode(config.trainingMode)||config.trainingMode===MATCHED_DRIFT_MODE) && !input.parentId) throw new Error('技巧专项需要选择起始模型');
         if (input.parentId) {
           const source = getTask(input.parentId);
           if (source.config.trainingMode !== config.trainingMode &&
               !(config.trainingMode === NITRO_MODE && isTechniqueMode(source.config.trainingMode)) &&
               !(config.trainingMode === FREE_DRIVE_MODE && source.config.trainingMode === NITRO_MODE) &&
               !(config.trainingMode === EXIT_DRIVE_MODE && source.config.trainingMode === FREE_DRIVE_MODE) &&
-              !(config.trainingMode === BRANCH_EXIT_MODE && source.config.trainingMode === EXIT_DRIVE_MODE))
+              !(config.trainingMode === BRANCH_EXIT_MODE && source.config.trainingMode === EXIT_DRIVE_MODE) &&
+              !(config.trainingMode===MATCHED_DRIFT_MODE&&source.config.trainingMode===FRESH_NITRO_MODE))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
@@ -220,10 +223,10 @@ export async function createLabServer(options = {}) {
         if ([FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
         if ([EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateExitWeights(checkpoint.freeDrive?.exitWeights);
         if (config.trainingMode === BRANCH_EXIT_MODE) validateBranchPolicy(checkpoint.freeDrive?.branchPolicy);
-        const env = await (config.trainingMode===FRESH_NITRO_MODE?createRecordedEnvironment(config):KartEnvironment.create(config));
+        const env = await (isFreshMode(config.trainingMode)?createRecordedEnvironment(config):KartEnvironment.create(config));
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
-        const policy = new (config.trainingMode===FRESH_NITRO_MODE?FreshPolicy:Policy)(config, checkpoint.policy); policy.dispose();
+        const policy = new (isFreshMode(config.trainingMode)?FreshPolicy:Policy)(config, checkpoint.policy); policy.dispose();
         // External optimizer state is not trusted. Imported weights begin a new local experiment.
         delete checkpoint.policy.optimizer;
         const task = makeTask(config, input.name || '导入模型'); task.status = 'paused'; task.signature = env.signature; task.message = '模型已导入，点击继续训练或新建继承任务';
