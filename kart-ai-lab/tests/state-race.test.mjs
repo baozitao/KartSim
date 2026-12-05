@@ -71,3 +71,18 @@ test('stock 1574 geometry and local visual physics agree in the race and the for
   assert.equal(legacy.vehicle.collisionShape.rawHalfWidth,.9);
   assert.equal(legacy.signature.vehicleSetup,undefined);
 });
+
+test('stock transform mode reaches the release transformed slot and restores it in previews', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {createTechniqueEnvironment}=await import('../src/technique-environment.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const {snapshotDrivingState,restoreDrivingState}=await import('../src/state-race-preview.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v2'};
+  const live=await createRecordedEnvironment(config), forecast=await createTechniqueEnvironment(config);
+  assert.equal(live.vehicle.runtime.animationSlot,0);
+  for(let tick=0;tick<70;tick++) live.step(0);
+  assert.equal(live.vehicle.runtime.animationSlot,2);
+  restoreDrivingState(forecast,snapshotDrivingState(live));
+  assert.deepEqual(forecast.step(3,8).observation,live.step(3,false,8).observation);
+  assert.equal(forecast.vehicle.runtime.animationSlot,live.vehicle.runtime.animationSlot);
+});

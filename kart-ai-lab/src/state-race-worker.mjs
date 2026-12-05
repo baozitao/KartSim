@@ -8,7 +8,7 @@ import { atomicJson, readJson, taskDir } from './storage.mjs';
 import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, STATE_PREVIEW_MODE, defaultPreview, validatePreview, archiveRace } from './state-race-policy.mjs';
 
 import { compileDrivingPolicy, createRacePreview } from './state-race-preview.mjs';
-import { STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
+import { isStockBlackKnightSetup, STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
 const source=readJson(checkpointFile);
@@ -98,11 +98,15 @@ function reuseConfirmedBaseline() {
 
 try {
   env=await createRecordedEnvironment(config);
-  const transferToStock=task.parentId===source.taskId&&config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&
+  const transfersLegacy=task.parentId===source.taskId&&isStockBlackKnightSetup(config.vehicleSetup)&&
     !source.config.vehicleSetup&&!source.signature?.vehicleSetup;
-  if(transferToStock) {
+  const transfersV1=task.parentId===source.taskId&&config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&
+    source.config.vehicleSetup==='cn-stock-v1';
+  if(transfersLegacy) {
     const {vehicleSetup,...legacy}=env.signature;
     assertCompatible(source,{...legacy,dimensions:'standard-0.9x1.5x1'});
+  } else if(transfersV1) {
+    assertCompatible(source,{...env.signature,vehicleSetup:'cn-stock-v1'});
   } else assertCompatible(source,env.signature);
   if(preview) planner=await createRacePreview(config);
   if(pending) {
