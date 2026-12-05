@@ -5,7 +5,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises';
 import { createRecordedEnvironment } from './recording.mjs';
 import { Policy, Random, assertCompatible, summarizeEvaluation } from './policy.mjs';
 import { atomicJson, readJson, taskDir } from './storage.mjs';
-import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, STATE_PREVIEW_MODE, defaultPreview, validatePreview } from './state-race-policy.mjs';
+import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, STATE_PREVIEW_MODE, defaultPreview, validatePreview, archiveRace } from './state-race-policy.mjs';
 
 import { compileDrivingPolicy, createRacePreview } from './state-race-preview.mjs';
 
@@ -23,8 +23,15 @@ let bestMs=progress.bestMs??null, baseline=progress.baseline??null, evaluation=p
 let history=progress.history??[], command;
 const started=Date.now(), pending=task.pendingEvaluation;
 const strategyRevision=1;
+const archiveFile=path.join(dir,'strategy-archive.json');
+const savedArchive=readJson(archiveFile,null);
+const archive=new Map(savedArchive?.revision===strategyRevision?savedArchive.entries:[]);
+function keepAlternative(candidate,result) {
+  if(archiveRace(archive,candidate,result))
+    atomicJson(archiveFile,{revision:strategyRevision,entries:[...archive]});
+}
 parentPort.on('message',({type})=>{if(type==='pause'||type==='stop') command=type;});
-const stats=()=>({steps,iteration,episodes,bestMs,baseline,evaluation,history,randomState:rng.state,
+const stats=()=>({steps,iteration,episodes,bestMs,baseline,evaluation,history,archiveSize:archive.size,randomState:rng.state,
   trainedMs:(progress.trainedMs??0)+(pending?0:Date.now()-started)});
 const emit=(status,message,live)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:env.signature},live});
 function save(kind) {
@@ -35,13 +42,15 @@ async function run(candidate,{offset=0,cap=Infinity,capture=false,evaluating=fal
   const policy=planner?null:new Policy(config,candidate.policy);
   const predict=planner?compileDrivingPolicy(candidate.policy,config.guidance):observation=>policy.predict(observation,true).action;
   const state={nextPreview:0};
-  let obs=env.reset(offset), instantUses=0, miniUses=0, nextUpdate=12000;
+  let obs=env.reset(offset), instantUses=0, miniUses=0, highSpeedMs=0, nextUpdate=12000;
   try {
     while(!env.done&&!command&&env.elapsed<cap) {
       const action=predict(obs);
       const [selected,frames,miniTap]=planner?planner(env,obs,action,predict,candidate.stateRace,candidate.preview,state):[action,4];
       const instant=wantsInstant(candidate.stateRace,obs,env.vehicle);
+      const before=env.elapsed;
       obs=env.step(selected,instant,frames).observation;
+      if(env.vehicle.displaySpeedKmh()>=260) highSpeedMs+=env.elapsed-before;
       if(instant&&env.vehicle.runtime.instantAccelerationActive) instantUses++;
       if(miniTap&&env.vehicle.runtime.physicsState===2) miniUses++;
       if(!capture) { env.discardRecording(); }
@@ -51,7 +60,7 @@ async function run(candidate,{offset=0,cap=Infinity,capture=false,evaluating=fal
         await yieldLoop();
       } else if(env.steps%128===0) await yieldLoop();
     }
-    const result={...env.result(),instantUses,miniUses,offset};
+    const result={...env.result(),instantUses,miniUses,highSpeedMs,offset};
     return {result,replay:capture?{...env.replay(),result,run:{phase:pending?'model-run':'evaluation',
       checkpoint:pending?.checkpoint??'latest',trainingSteps:pending?source.progress.steps:steps,
       iteration:pending?source.progress.iteration:iteration,strategyRevision,recordedAt:new Date().toISOString()}}:null};
@@ -100,17 +109,22 @@ try {
       const initial=reuseConfirmedBaseline()??await verify(preview?[]:undefined);
       if(initial?.result.completed) {
         bestMs=initial.result.timeMs;
+        keepAlternative(champion,initial.result);
         atomicJson(path.join(dir,'best-replay.json'),{...initial,run:{...initial.run,checkpoint:'best'}});
         save('best');
       }
       save('latest');
     }
     while(steps<config.totalSteps&&!command) {
-      const candidate=perturbStateRace(champion,rng,iteration);
-      const {result,replay}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+16,capture:preview});
+      const alternatives=[...archive.values()];
+      const fromArchive=alternatives.length>1&&iteration%3===2;
+      const parent=fromArchive?alternatives[Math.floor(rng.next()*alternatives.length)].policy:champion;
+      const candidate=perturbStateRace(parent,rng,iteration);
+      const {result,replay}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+15000,capture:preview});
       if(command) break;
       steps+=result.steps;iteration++;episodes++;
       const improved=result.completed&&(bestMs===null||result.timeMs<bestMs);
+      keepAlternative(candidate,result);
       if(improved) {
         const verified=replay?{result,replay}:await run(candidate,{capture:true});
         if(command) break;
@@ -120,7 +134,7 @@ try {
         atomicJson(path.join(dir,'best-replay.json'),{...verified.replay,run:{...verified.replay.run,checkpoint:'best'}});
         save('best');
       }
-      appendFileSync(path.join(dir,'state-race-trials.jsonl'),JSON.stringify({iteration,steps,result,improved})+'\n');
+      appendFileSync(path.join(dir,'state-race-trials.jsonl'),JSON.stringify({iteration,steps,result,improved,fromArchive})+'\n');
       history.push({iteration,steps,evalBestMs:result.completed?result.timeMs:null,bestMs});
       if(history.length>1000) history=history.slice(-1000);
       save('latest');

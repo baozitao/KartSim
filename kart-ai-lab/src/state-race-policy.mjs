@@ -66,3 +66,17 @@ export function perturbStateRace(checkpoint, random, iteration) {
   }
   return candidate;
 }
+
+
+export function archiveRace(archive, policy, result) {
+  if(!result?.completed||!(result.timeMs>0)||!Number.isFinite(result.highSpeedMs)||
+      !Number.isFinite(result.nitro)||!Number.isFinite(result.collisions)) return false;
+  const speed=result.highSpeedMs/result.timeMs;
+  const pace=speed<.04?0:speed<.12?1:speed<.25?2:3;
+  const nitro=result.nitro<18?0:result.nitro<22?1:result.nitro<26?2:3;
+  const collision=result.collisions<2?0:result.collisions<5?1:2;
+  const key=`${pace}:${nitro}:${collision}`;
+  if(archive.get(key)?.result.timeMs<=result.timeMs) return false;
+  archive.set(key,{policy,result});
+  return true;
+}

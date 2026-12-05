@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultStateRace, validateStateRace, wantsInstant, defaultPreview, validatePreview } from '../src/state-race-policy.mjs';
+import { defaultStateRace, validateStateRace, wantsInstant, defaultPreview, validatePreview, archiveRace } from '../src/state-race-policy.mjs';
 
 test('EX decisions respect available charge and live speed and heading', () => {
   const observation=Array(28).fill(0);
@@ -39,4 +39,16 @@ test('old preview checkpoints retain their fuel scoring and new ones can price o
   assert.equal(validatePreview(legacy).remaining,0);
   assert.equal(validatePreview(defaultPreview).overflow,overflow);
   assert.equal(validatePreview(defaultPreview).remaining,remaining);
+});
+
+
+test('strategy search keeps a second driving style without replacing the global time leader', () => {
+  const archive=new Map();
+  const timeLeader={completed:true,timeMs:123392,highSpeedMs:3000,nitro:19,collisions:3};
+  const quickerOffTheLine={...timeLeader,timeMs:126528,highSpeedMs:25000,nitro:23,collisions:7};
+  assert.equal(archiveRace(archive,{id:'leader'},timeLeader),true);
+  assert.equal(archiveRace(archive,{id:'different'},quickerOffTheLine),true);
+  assert.equal(archiveRace(archive,{id:'slower in same cell'},{...timeLeader,timeMs:124000}),false);
+  assert.equal(archiveRace(archive,{id:'unfinished'},{...timeLeader,completed:false}),false);
+  assert.deepEqual([...archive.values()].map(item=>item.policy.id),['leader','different']);
 });
