@@ -23,9 +23,8 @@ const stats=()=>({steps,comparisons,credits,episodes,iteration,bestMs,evaluation
   trainingScenarios,trainedMs:(progress.trainedMs??0)+(task.pendingEvaluation?0:Date.now()-before)});
 const emit=(status,message)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:env.signature}});
 
-const gripEquivalent=action=>({3:1,4:2,12:14,13:15,16:6,17:7,18:1,19:2,20:1,21:2})[action]??action;
 const rank=result=>result.completed
-  ? -result.timeMs/1000-.55*result.collisions+27*result.nitroCoverage+.7*result.driftBottlesUsed
+  ? -result.timeMs/1000-.55*result.collisions+27*result.nitroCoverage+.7*result.driftBottlesUsed+8*(result.driftNitroChain??0)
   : -500+result.progress;
 function changeApproachSpeed(scale) {
   const velocity=env.vehicle.body.linearVelocity;
@@ -81,17 +80,19 @@ async function alternative(start,trace,index,first) {
   const source=trace[index];
   if(source.timeMs!==env.elapsed||source.obs.some((value,i)=>Math.abs(value-obs[i])>1e-7))
     throw new Error('普通转向和漂移的试跑起点不一致');
-  const reference=env.result(), position=env.courseProgress(), limit=env.elapsed+6144;
+  const reference=env.result(), position=env.courseProgress(), limit=env.elapsed+12288;
+  const provenance=env.nitroProvenance, startingUses=provenance.used;
+  let chain=0;
   obs=env.step(first).observation; steps++;
   while(!env.done&&!command&&env.elapsed<limit) {
-    // Only the first action may drift, so another drift cannot claim the starting action's credit.
-    obs=env.step(gripEquivalent(policy.predict(obs,true).action)).observation;
+    obs=env.step(policy.predict(obs,true).action).observation;
+    chain=Math.max(chain,Math.min(provenance.chain,provenance.used-startingUses));
     steps++;
     if(steps%64===0) await yieldLoop();
   }
   const result=env.result();
   return {distance:env.courseProgress()-position,collisions:result.collisions-reference.collisions,
-    driftBottlesUsed:result.driftBottlesUsed-reference.driftBottlesUsed,failed:env.done&&!result.completed};
+    driftBottlesUsed:result.driftBottlesUsed-reference.driftBottlesUsed,chain,failed:env.done&&!result.completed};
 }
 
 async function examples(scenario) {
@@ -175,7 +176,8 @@ try {
           policy.matchedDrift=[...original,{features,action,hold,radius}];
           const {result}=await race(offset); episodes++;
           const score=rank(result);
-          if(!command&&score>bestScore+1e-6&&result.driftBottlesUsed>=(baseline?.[0]?.driftBottlesUsed??0)) {
+          if(!command&&score>bestScore+1e-6&&result.driftBottlesUsed>=(baseline?.[0]?.driftBottlesUsed??0)&&
+            result.driftNitroChain>=(baseline?.[0]?.driftNitroChain??0)) {
             winning=policy.matchedDrift; bestScore=score;
           }
         }

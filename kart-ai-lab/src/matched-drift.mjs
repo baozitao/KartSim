@@ -5,31 +5,45 @@ export const MATCHED_DRIFT_MODE='nitro-ppo-paired-v1';
 
 export class NitroProvenance {
   reset(stock=0) {
-    this.bottles=Array(stock).fill(false);
+    this.bottles=Array(stock).fill(null);
     this.quantity=0;
     this.creditedUses=0;
     this.used=0;
+    this.freshQuantity=0;
+    this.chain=0;
+    this.longestChain=0;
   }
 
-  commit(amount) { this.quantity+=Math.max(0,amount); }
+  commit(amount) {
+    const gain=Math.max(0,amount);
+    this.quantity+=gain;
+    this.freshQuantity+=gain;
+  }
 
   consume(total) {
     while(this.used<total) {
-      if(this.bottles.shift()) this.creditedUses++;
+      const bottle=this.bottles.shift();
+      this.chain=bottle ? (this.chain && bottle.afterUse===this.used ? this.chain+1 : 1) : 0;
+      if(bottle) this.creditedUses++;
+      this.longestChain=Math.max(this.longestChain,this.chain);
       this.used++;
+      this.freshQuantity=0;
     }
   }
 
   fill(available,gauge) {
-    if(available) this.bottles.push(this.quantity>=gauge*.05);
+    if(available) this.bottles.push(this.quantity>=gauge*.05
+      ? {afterUse:this.freshQuantity>=gauge*.05 ? this.used : -1} : null);
     this.quantity=0;
+    this.freshQuantity=0;
   }
 }
 
 export function delayedCredit(grip,drift) {
-  if(drift.failed || drift.driftBottlesUsed<=(grip.driftBottlesUsed??0) || drift.collisions>grip.collisions ||
+  const chainGain=(drift.chain??0)-(grip.chain??0);
+  if(drift.failed || (chainGain<=0&&drift.driftBottlesUsed<=(grip.driftBottlesUsed??0)) || drift.collisions>grip.collisions ||
       drift.distance<grip.distance+1) return 0;
-  return drift.distance-grip.distance+10*(grip.collisions-drift.collisions);
+  return drift.distance-grip.distance+10*(grip.collisions-drift.collisions)+20*Math.max(0,chainGain);
 }
 
 const flags=obs=>({held:obs[30]>0,driftActive:obs[31]>0,boostActive:obs[28]>0});

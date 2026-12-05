@@ -26,3 +26,16 @@ test('seed repeats the whole training plan and a different seed changes both app
   assert.ok(first.some(scenario=>scenario.speedScale>1));
   assert.notDeepEqual(first.map(s=>s.offset),second.map(s=>s.offset));
 });
+
+test('a chain counts newly earned and spent bottles, not two bottles saved in advance',()=>{
+  const trace=new NitroProvenance();
+  trace.reset(1);
+  trace.commit(900); trace.fill(true,3900);
+  trace.commit(900); trace.fill(true,3900);
+  trace.consume(3);
+  assert.equal(trace.longestChain,1);
+  trace.commit(900); trace.fill(true,3900); trace.consume(4);
+  assert.equal(trace.longestChain,2);
+  trace.fill(true,3900); trace.consume(5);
+  assert.equal(trace.chain,0);
+});

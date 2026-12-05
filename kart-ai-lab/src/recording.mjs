@@ -13,6 +13,7 @@ export async function createRecordedEnvironment(config) {
   const provenance=matched?new NitroProvenance():null;
   provenance?.reset();
   const env = await (fresh?createTechniqueEnvironment(config):KartEnvironment.create(config));
+  if(provenance) env.nitroProvenance=provenance;
   const actions=fresh ? [...TECHNIQUE_ACTIONS,...longDrifts.map(({action,frames})=>({
     ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] : ACTIONS;
   let nitro=null,drift=null,stepCharge=0,sprayCount=0,frameCharge=0,practiceWindow=0;
@@ -65,7 +66,7 @@ export async function createRecordedEnvironment(config) {
     };
     const result=env.result.bind(env);
     env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount,
-      ...(provenance?{driftBottlesUsed:provenance.creditedUses}:{})});
+      ...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})});
   }
   const timePenalty = config.timePenaltyPerSecond;
   const reset = env.reset.bind(env), step = env.step.bind(env), replay = env.replay.bind(env);
@@ -137,7 +138,7 @@ export async function createRecordedEnvironment(config) {
   };
   env.replay = (includePoses = true) => ({ ...replay(includePoses),
     ...(fresh?{actions:actions.map(a=>a.name),techniques:{...nitro.summary(),...drift.summary(),
-      nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?{driftBottlesUsed:provenance.creditedUses}:{})}}:{}),
+      nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})}}:{}),
     controls: {
       format: 'kart-ai-controls-v1', source: 'simulator-decisions', complete: includePoses,
       startOffset, columns: ['startMs', 'endMs', 'actionId'],
