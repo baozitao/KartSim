@@ -9,12 +9,20 @@ const coordinatorKeys=['previousPosition','input','schedule','route','pendingWar
 const pick=(object,keys)=>Object.fromEntries(keys.map(key=>[key,object[key]]));
 
 export function snapshotDrivingState(env) {
-  return structuredClone({state:pick(env,envKeys),vehicle:pick(env.vehicle,vehicleKeys),
+  const vehicle=pick(env.vehicle,vehicleKeys);
+  const {roadDescriptor,railContactDescriptor,...wheels}=vehicle.wheels;
+  vehicle.wheels=wheels;
+  const state=structuredClone({state:pick(env,envKeys),vehicle,
     coordinator:pick(env.coordinator,coordinatorKeys),route:env.world.getRouteState(env.vehicle)});
+  // Road descriptors belong to the track and retain the mesh graph. Only the
+  // wheel contact fields change when a preview advances.
+  return {...state,roadDescriptor,railContactDescriptor};
 }
 
 export function restoreDrivingState(env, snapshot) {
-  const copy=structuredClone(snapshot);
+  const {roadDescriptor,railContactDescriptor,...state}=snapshot;
+  const copy=structuredClone(state);
+  Object.assign(copy.vehicle.wheels,{roadDescriptor,railContactDescriptor});
   for(const key of ['runtime','clock']) {
     Object.assign(env.vehicle[key],copy.vehicle[key]);
     delete copy.vehicle[key];

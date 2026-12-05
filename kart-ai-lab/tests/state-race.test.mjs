@@ -25,7 +25,10 @@ test('physical preview starts from the actual live state and does not mutate the
   const live=await createRecordedEnvironment(config), forecast=await createTechniqueEnvironment(config);
   for(let frame=0;frame<90;frame++) live.step(0);
   const snapshot=snapshotDrivingState(live);
+  assert.ok(live.vehicle.wheels.roadDescriptor);
   restoreDrivingState(forecast,snapshot);
+  assert.equal(forecast.vehicle.wheels.roadDescriptor,live.vehicle.wheels.roadDescriptor);
+  assert.notEqual(forecast.vehicle.wheels.compression,live.vehicle.wheels.compression);
   const trial=forecast.step(3,8).observation;
   assert.equal(live.elapsed,snapshot.state.elapsed);
   assert.deepEqual(live.step(3,false,8).observation,trial);
