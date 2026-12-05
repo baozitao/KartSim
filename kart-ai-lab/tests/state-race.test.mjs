@@ -199,8 +199,8 @@ test('adaptive profiles reuse the same physical predictions with different scori
   assert.equal(forecastCache.leaves.size,entries);
 });
 
-test('fuel forecasts validate their shape and estimate upcoming refill from race geometry', async () => {
-  const {createFuelForecast}=await import('../src/fuel-forecast.mjs');
+test('fuel and pace forecasts validate their shapes and estimate upcoming race conditions', async () => {
+  const {createFuelForecast,createPaceForecast}=await import('../src/fuel-forecast.mjs');
   const layers=[[11,42],[42,26],[26,3]].map(([inputs,outputs])=>({
     weights:Array.from({length:outputs},()=>Array(inputs).fill(0)),bias:Array(outputs).fill(0),
   }));
@@ -215,4 +215,13 @@ test('fuel forecasts validate their shape and estimate upcoming refill from race
   const predict=createFuelForecast(preview.fuelForecast,route);
   assert.equal(predict(250,0,0),0);
   assert.ok(predict(250,250,0)>predict(250,160,0));
+
+  const pace={scale:Array(9).fill(1),layers:[[9,36],[36,24],[24,3]].map(([inputs,outputs])=>({
+    weights:Array.from({length:outputs},()=>Array(inputs).fill(0)),bias:Array(outputs).fill(0),
+  }))};
+  assert.throws(()=>validatePreview({...defaultPreview,paceForecast:pace}));
+  assert.throws(()=>validatePreview({...preview,paceForecast:{...pace,layers:[]}}));
+  const time=createPaceForecast(validatePreview({...preview,paceForecast:pace}).paceForecast,route);
+  assert.ok(time(250,250,0)<time(250,160,0));
+  assert.ok(time(250,250,1)<time(250,250,0));
 });

@@ -1,4 +1,4 @@
-import { validateFuelForecast } from './fuel-forecast.mjs';
+import { validateFuelForecast, validatePaceForecast } from './fuel-forecast.mjs';
 
 export const STATE_RACE_MODE = 'state-race-v1';
 export const STATE_PREVIEW_MODE = 'state-race-preview-v1';
@@ -19,10 +19,13 @@ export function validatePreview(input) {
     throw new Error('无效的预演技巧选项');
   if(settings.fuelForecast!==undefined&&!settings.adaptiveStyle)
     throw new Error('前方集气预测需要启用实时驾驶策略');
+  if(settings.paceForecast!==undefined&&settings.fuelForecast===undefined)
+    throw new Error('路段耗时预测需要集气预测');
   return {...Object.fromEntries(previewFields.map(([key])=>[key,settings[key]])),
     mini:settings.mini??false,sustainedDrift:settings.sustainedDrift??false,startBooster:settings.startBooster??false,
     adaptiveStyle:settings.adaptiveStyle??false,
-    ...(settings.fuelForecast===undefined?{}:{fuelForecast:validateFuelForecast(settings.fuelForecast)})};
+    ...(settings.fuelForecast===undefined?{}:{fuelForecast:validateFuelForecast(settings.fuelForecast)}),
+    ...(settings.paceForecast===undefined?{}:{paceForecast:validatePaceForecast(settings.paceForecast)})};
 }
 
 const fields = [

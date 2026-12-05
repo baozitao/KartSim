@@ -2,7 +2,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises';
 import { createRecordedEnvironment } from './recording.mjs';
 import { snapshotDrivingState, restoreDrivingState } from './state-race-preview.mjs';
 import { wantsInstant } from './state-race-policy.mjs';
-import { createFuelForecast } from './fuel-forecast.mjs';
+import { createFuelForecast, createPaceForecast } from './fuel-forecast.mjs';
 
 const profileChanges = [
   {},
@@ -16,6 +16,7 @@ export async function createAdaptiveRacePreview(config, plan) {
   simulated.record = () => {};
   simulated.recordPose = () => {};
   let savedFuelModel, forecastFuel;
+  let savedPaceModel, forecastPace;
 
   return async (env, observation, predict, settings, preview, run, cancelled) => {
     const position = env.courseProgress();
@@ -29,6 +30,11 @@ export async function createAdaptiveRacePreview(config, plan) {
     if (fuelModel && fuelModel !== savedFuelModel) {
       forecastFuel = createFuelForecast(fuelModel, env.track.route);
       savedFuelModel = fuelModel;
+    }
+    const paceModel = preview.paceForecast;
+    if (paceModel && paceModel !== savedPaceModel) {
+      forecastPace = createPaceForecast(paceModel, env.track.route);
+      savedPaceModel = paceModel;
     }
     const ahead = fuelModel ? 350 : 310;
     const stride = fuelModel ? 235 : 195;
@@ -70,10 +76,17 @@ export async function createAdaptiveRacePreview(config, plan) {
       const future = fuelModel && !finished ? forecastFuel(progress, speed, fuel) : 3;
       const dry = Math.max(0, Math.min(1, (2.15 - future) / 1.6));
       const shortage = fuelModel && !finished ? Math.max(0, .68 + 1.12 * dry - fuel) : 0;
-      const cost = reached
-        ? simulated.elapsed - start - overshoot - (fuelModel ? 200 : 240) * fuel - 3 * speed +
-          (fuelModel ? 120 : 95) * collisions + shortage * (205 + 330 * dry)
-        : 24000 - (progress - position);
+      let cost = 24000 - (progress - position);
+      if (reached) {
+        const time = simulated.elapsed - start - overshoot;
+        if (paceModel) {
+          const terminalTime = finished ? 0 : forecastPace(progress, speed, fuel);
+          cost = time + 120 * collisions + .72 * terminalTime + shortage * (165 + 225 * dry);
+        } else {
+          cost = time - (fuelModel ? 200 : 240) * fuel - 3 * speed +
+            (fuelModel ? 120 : 95) * collisions + shortage * (205 + 330 * dry);
+        }
+      }
 
       if (cost < bestCost) {
         bestCost = cost;
