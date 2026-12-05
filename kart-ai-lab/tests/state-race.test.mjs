@@ -15,3 +15,19 @@ test('EX decisions respect available charge and live speed and heading', () => {
   assert.equal(wantsInstant(settings,observation,vehicle),false);
   assert.throws(()=>validateStateRace({...settings,instantGauge:NaN}));
 });
+
+test('physical preview starts from the actual live state and does not mutate the race', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {createTechniqueEnvironment}=await import('../src/technique-environment.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const {snapshotDrivingState,restoreDrivingState}=await import('../src/state-race-preview.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1'};
+  const live=await createRecordedEnvironment(config), forecast=await createTechniqueEnvironment(config);
+  for(let frame=0;frame<90;frame++) live.step(0);
+  const snapshot=snapshotDrivingState(live);
+  restoreDrivingState(forecast,snapshot);
+  const trial=forecast.step(3,8).observation;
+  assert.equal(live.elapsed,snapshot.state.elapsed);
+  assert.deepEqual(live.step(3,false,8).observation,trial);
+  assert.equal(live.courseProgress(),forecast.courseProgress());
+});

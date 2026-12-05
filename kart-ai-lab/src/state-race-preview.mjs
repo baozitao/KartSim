@@ -1,0 +1,115 @@
+import { createTechniqueEnvironment } from './technique-environment.mjs';
+import { guideAction } from './simulator.mjs';
+import { wantsInstant } from './state-race-policy.mjs';
+
+const envKeys=['now','elapsed','previousInput','steps','previousDistance','farthest','lastProgressAt','rewardSum','done','reason','lastAction'];
+const vehicleKeys=['state','body','wheels','runtime','clock','trackEventEffectRequests','scratch','cameraRuntimeView',
+  'driftVisualView','driftVisualScratch','giantObstacleLowHit','nitroSeamlessRequest'];
+const coordinatorKeys=['previousPosition','input','schedule','route','pendingWarpNextRailLanding'];
+const pick=(object,keys)=>Object.fromEntries(keys.map(key=>[key,object[key]]));
+
+export function snapshotDrivingState(env) {
+  return structuredClone({state:pick(env,envKeys),vehicle:pick(env.vehicle,vehicleKeys),
+    coordinator:pick(env.coordinator,coordinatorKeys),route:env.world.getRouteState(env.vehicle)});
+}
+
+export function restoreDrivingState(env, snapshot) {
+  const copy=structuredClone(snapshot);
+  for(const key of ['runtime','clock']) {
+    Object.assign(env.vehicle[key],copy.vehicle[key]);
+    delete copy.vehicle[key];
+  }
+  Object.assign(env,copy.state);
+  Object.assign(env.vehicle,copy.vehicle);
+  Object.assign(env.coordinator,copy.coordinator);
+  env.world.routeStates.set(env.vehicle,copy.route);
+}
+
+function dense(input, weights, bias, output, tanh) {
+  for(let j=0;j<output.length;j++) {
+    let value=0;
+    for(let i=0;i<input.length;i++) value+=input[i]*weights[i*output.length+j];
+    value=Math.fround(Math.fround(value)+bias[j]);
+    output[j]=tanh?Math.tanh(value):value;
+  }
+}
+
+export function compileDrivingPolicy(checkpoint, guidance) {
+  const [w1,b1,w2,b2,actor,bias]=checkpoint.weights.map(weight=>Float32Array.from(weight.values));
+  const input=new Float32Array(28), hidden=new Float32Array(32), next=new Float32Array(32), scores=new Float32Array(12);
+  return observation=>{
+    input.set(observation);
+    dense(input,w1,b1,hidden,true);
+    dense(hidden,w2,b2,next,true);
+    dense(next,actor,bias,scores,false);
+    if(guidance) scores[guideAction(observation)]+=Math.fround(guidance);
+    let best=0;
+    for(let i=1;i<scores.length;i++) if(scores[i]>scores[best]) best=i;
+    return best;
+  };
+}
+
+export function miniReady(env) {
+  return env.vehicle.runtime.driftLifecycleB50>0 && env.vehicle.state.boostTime<.3 &&
+    env.vehicle.displaySpeedKmh()>150 && env.previousInput.forward>0;
+}
+
+const steerWithThrottle=action=>action===1||action===2?action:0;
+
+export async function createRacePreview(config) {
+  const forecast=await createTechniqueEnvironment(config);
+  forecast.record=()=>{};
+  forecast.recordPose=()=>{};
+
+  return (env,observation,base,predict,settings,preview,run)=>{
+    if(run.miniPending) {
+      run.miniPending=false;
+      return [steerWithThrottle(base),1,true];
+    }
+    const canMini=preview.mini&&miniReady(env);
+    if((env.elapsed<run.nextPreview&&!canMini)||env.vehicle.displaySpeedKmh()<=150) return [base,4];
+
+    const runtime=env.vehicle.runtime, wall=Math.min(observation[20],observation[21],observation[22]);
+    const corner=wall<preview.hazard||Math.abs(observation[10]-observation[8])>.13;
+    const ready=(runtime.physicsState===0&&runtime.speedSlots[0]===6)||
+      (runtime.physicsState===3&&runtime.dualBoosterMode===1);
+    const options=corner
+      ? [[base,4],[0,4],[1,4],[2,4],[3,8],[4,8],[3,16],[4,16],[1,8],[2,8]]
+      : [[base,4],[0,4],[3,8],[4,8]];
+    if(ready) options.push([5,4],[6,4],[7,4]);
+    if(canMini) options.push([-1,2]);
+
+    const snapshot=snapshotDrivingState(env);
+    const start=env.elapsed, startProgress=env.courseProgress(), crashes=runtime.resultCrashCount;
+    const drive=(obs,action,frames)=>{
+      if(wantsInstant(settings,obs,forecast.vehicle))
+        forecast.vehicle.handleDrivingCommand({kind:'instant-acceleration'},{forward:1});
+      return forecast.step(action,frames).observation;
+    };
+    const burst=obs=>{
+      const released=drive(obs,11,1);
+      return forecast.done?released:drive(released,steerWithThrottle(predict(released)),1);
+    };
+    let chosen=options[0], best=-Infinity;
+    for(const option of options) {
+      restoreDrivingState(forecast,snapshot);
+      const [action,frames]=option;
+      let obs=action<0?burst(observation):drive(observation,action,frames);
+      while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
+        const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
+        if(preview.mini&&(action===3||action===4)&&left>=2&&miniReady(forecast)) obs=burst(obs);
+        else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
+      }
+      const vehicle=forecast.vehicle;
+      const stock=vehicle.state.nitro+vehicle.mainGaugeRatio();
+      const score=forecast.courseProgress()-startProgress+vehicle.displaySpeedKmh()*.22+
+        preview.fuel*stock-preview.wall*(vehicle.runtime.resultCrashCount-crashes)-
+        (forecast.done&&forecast.reason!=='finished'?500:0);
+      if(score>best+1e-7) { best=score; chosen=option; }
+    }
+    run.nextPreview=env.elapsed+preview.cooldown+(corner?0:160);
+    if(chosen[0]>=0) return chosen;
+    run.miniPending=true;
+    return [11,1];
+  };
+}

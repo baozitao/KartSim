@@ -1,4 +1,17 @@
 export const STATE_RACE_MODE = 'state-race-v1';
+export const STATE_PREVIEW_MODE = 'state-race-preview-v1';
+export const isStateRaceMode=mode=>mode===STATE_RACE_MODE||mode===STATE_PREVIEW_MODE;
+export const defaultPreview=Object.freeze({horizon:1616,hazard:.7,cooldown:368,fuel:16,wall:40,mini:true});
+const previewFields=[['horizon',640,1920,256],['hazard',.4,.9,.14],['cooldown',160,640,128],
+  ['fuel',3,55,15],['wall',10,80,20]];
+
+export function validatePreview(settings) {
+  if(!settings||previewFields.some(([key,min,max])=>!Number.isFinite(settings[key])||settings[key]<min||settings[key]>max))
+    throw new Error('无效的物理预演参数');
+  if(settings.horizon%16||settings.cooldown%16) throw new Error('预演时间必须与物理帧对齐');
+  if(settings.mini!==undefined&&typeof settings.mini!=='boolean') throw new Error('无效的小喷选项');
+  return {...Object.fromEntries(previewFields.map(([key])=>[key,settings[key]])),mini:settings.mini??false};
+}
 
 const fields = [
   ['instantGauge', 0, 1000, 200],
@@ -30,7 +43,12 @@ export function wantsInstant(settings, observation, vehicle) {
 export function perturbStateRace(checkpoint, random, iteration) {
   const candidate=structuredClone(checkpoint);
   const scale=[.045,.09,.16,.028][iteration%4];
-  if (iteration%6===0) {
+  if(candidate.preview&&iteration%3!==2) {
+    const [key,min,max,width]=previewFields[iteration%previewFields.length];
+    const value=candidate.preview[key]+(random.next()*2-1)*width;
+    const aligned=['horizon','cooldown'].includes(key)?Math.round(value/16)*16:value;
+    candidate.preview[key]=Math.min(max,Math.max(min,aligned));
+  } else if (iteration%6===0) {
     const [key,min,max,width]=fields[Math.floor(random.next()*fields.length)];
     const current=candidate.stateRace[key];
     const ordinaryMax=key==='instantMax'?350:key==='instantAngle'?1:max;

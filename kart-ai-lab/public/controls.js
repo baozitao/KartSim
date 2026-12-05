@@ -1,7 +1,7 @@
 // Shared by the browser and HTTP exports. Timestamps are simulation time from start,
 // not wall time and not the seven-second countdown inserted into a KSV file.
 export const KEY_LABELS = Object.freeze({ ArrowUp: '↑ 油门', ArrowDown: '↓ 刹车',
-  ArrowLeft: '← 左转', ArrowRight: '→ 右转', ShiftLeft: 'Shift 漂移', ControlLeft: 'Ctrl 氮气' });
+  ArrowLeft: '← 左转', ArrowRight: '→ 右转', ShiftLeft: 'Shift 漂移', ControlLeft: 'Ctrl 氮气', Space: 'Space EX' });
 
 export function actionKeys(action) {
   if (!action) return [];
@@ -33,10 +33,13 @@ export function controlDocument(replay, context = {}) {
     if (!a || startMs !== end || endMs <= startMs || !Number.isFinite(endMs))
       throw new Error('按键记录的时间轴不完整，无法导出。');
     end = endMs;
+    const commands=commandsByTime.get(startMs)||[];
+    const keys=actionKeys(a);
+    if(commands.some(command=>command.kind==='instant-acceleration')) keys.push('Space');
     return { index, startMs, endMs, durationMs: endMs - startMs, actionId,
-      action: a.name, keys: actionKeys(a), forward: a.forward, reverse: a.reverse,
+      action: a.name, keys, forward: a.forward, reverse: a.reverse,
       steer: a.steer, drift: a.drift, boostRequested: a.boost,
-      commands: commandsByTime.get(startMs) || [] };
+      commands };
   });
   if (end !== replay.result.timeMs) throw new Error('按键记录与回放时长不一致，无法导出。');
   return { format: 'kart-ai-actions-v1', source: trace.source, ...context,
