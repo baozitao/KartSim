@@ -39,3 +39,14 @@ test('a chain counts newly earned and spent bottles, not two bottles saved in ad
   trace.fill(true,3900); trace.consume(5);
   assert.equal(trace.chain,0);
 });
+
+test('nitro accounting distinguishes committed drift charge, overflow and unavailable slots',()=>{
+  const trace=new NitroProvenance();
+  trace.reset();
+  trace.commit(450,900);
+  trace.fill(false,3900);
+  assert.equal(trace.summary().driftGaugeCommitted,450);
+  assert.equal(trace.summary().driftGaugeOverflow,450);
+  assert.equal(trace.summary().nitroBottlesDiscarded,1);
+  assert.equal(trace.summary().driftBottlesUsed,0);
+});

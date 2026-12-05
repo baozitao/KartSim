@@ -27,11 +27,17 @@ export async function createRecordedEnvironment(config) {
     nitro=new NitroCycle(); drift=new DriftTelemetry();
     const vehicle=env.vehicle, recordPose=env.recordPose.bind(env), observe=env.observe.bind(env);
     if(provenance) {
-      const commit=vehicle.commitDriftGauge, inventory=vehicle.updateModeInventory;
+      const commit=vehicle.commitDriftGauge, passive=vehicle.accumulateSpeedGauge, inventory=vehicle.updateModeInventory;
       vehicle.commitDriftGauge=function(...args) {
-        const before=this.runtime.committedGauge;
+        const before=this.runtime.committedGauge, pending=this.runtime.pendingGauge;
         const value=commit.apply(this,args);
-        provenance.commit(this.runtime.committedGauge-before);
+        provenance.commit(this.runtime.committedGauge-before,pending);
+        return value;
+      };
+      vehicle.accumulateSpeedGauge=function(...args) {
+        const before=this.runtime.committedGauge;
+        const value=passive.apply(this,args);
+        provenance.passiveGaugeCommitted+=Math.max(0,this.runtime.committedGauge-before);
         return value;
       };
       vehicle.updateModeInventory=function(...args) {
@@ -70,7 +76,7 @@ export async function createRecordedEnvironment(config) {
     };
     const result=env.result.bind(env);
     env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount,
-      ...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})});
+      ...(provenance?.summary()??{})});
   }
   const timePenalty = config.timePenaltyPerSecond ?? (continuous ? 0.37 : undefined);
   const reset = env.reset.bind(env), step = env.step.bind(env), replay = env.replay.bind(env);
@@ -78,7 +84,7 @@ export async function createRecordedEnvironment(config) {
   let samples = [], commands = [], startOffset = 0, captureAt = null;
   env.vehicle.handleDrivingCommand = function(command, input) {
     if (captureAt !== null) commands.push({ timeMs: captureAt, ...command });
-    if(fresh&&command.kind==='drift-start') drift.attempt();
+    if((fresh||stateRace)&&command.kind==='drift-start') drift.attempt();
     return handleCommand.call(this, command, input);
   };
   env.reset = (offset = 0, practice) => {
@@ -144,7 +150,7 @@ export async function createRecordedEnvironment(config) {
   };
   env.replay = (includePoses = true) => ({ ...replay(includePoses),
     ...((fresh||stateRace)?{actions:actions.map(a=>a.name),techniques:{...nitro.summary(),...drift.summary(),
-      nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})}}:{}),
+      nitro:env.vehicle.runtime.resultBoosterCount,...(provenance?.summary()??{})}}:{}),
     controls: {
       format: 'kart-ai-controls-v1', source: 'simulator-decisions', complete: includePoses,
       startOffset, columns: ['startMs', 'endMs', 'actionId'],

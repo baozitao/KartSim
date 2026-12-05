@@ -12,10 +12,16 @@ export class NitroProvenance {
     this.freshQuantity=0;
     this.chain=0;
     this.longestChain=0;
+    this.driftGaugeCommitted=0;
+    this.driftGaugeOverflow=0;
+    this.passiveGaugeCommitted=0;
+    this.nitroBottlesDiscarded=0;
   }
 
-  commit(amount) {
+  commit(amount, pending=amount) {
     const gain=Math.max(0,amount);
+    this.driftGaugeCommitted+=gain;
+    this.driftGaugeOverflow+=Math.max(0,pending-gain);
     this.quantity+=gain;
     this.freshQuantity+=gain;
   }
@@ -32,10 +38,17 @@ export class NitroProvenance {
   }
 
   fill(available,gauge) {
+    if(!available) this.nitroBottlesDiscarded++;
     if(available) this.bottles.push(this.quantity>=gauge*.05
       ? {afterUse:this.freshQuantity>=gauge*.05 ? this.used : -1} : null);
     this.quantity=0;
     this.freshQuantity=0;
+  }
+
+  summary() {
+    return {driftBottlesUsed:this.creditedUses,driftNitroChain:this.longestChain,
+      driftGaugeCommitted:this.driftGaugeCommitted,driftGaugeOverflow:this.driftGaugeOverflow,
+      passiveGaugeCommitted:this.passiveGaugeCommitted,nitroBottlesDiscarded:this.nitroBottlesDiscarded};
   }
 }
 
