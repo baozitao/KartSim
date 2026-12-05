@@ -246,4 +246,9 @@ test('fuel and pace forecasts validate their shapes and estimate upcoming race c
   const branchSearch={stride:200,lookahead:620,searchWidth:3,styles:5,wallMs:190,fuelMs:250,mix:.55};
   assert.deepEqual(validatePreview({...preview,paceForecast:pace,branchSearch}).branchSearch,branchSearch);
   assert.throws(()=>validatePreview({...preview,paceForecast:pace,branchSearch:{...branchSearch,styles:30}}));
+
+  const racingLine={length:80,step:4,points:Array.from({length:20},(_,i)=>[i*4,0])};
+  assert.throws(()=>validatePreview({...preview,paceForecast:pace,racingLine}));
+  assert.deepEqual(validatePreview({...preview,paceForecast:pace,racingLine,
+    branchSearch:{...branchSearch,styles:7}}).racingLine,racingLine);
 });

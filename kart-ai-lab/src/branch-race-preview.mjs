@@ -33,7 +33,10 @@ export async function createBranchRacePreview(config, plan) {
       forecastPace = createPaceForecast(paceForecast, simulated.track.route);
       previousPace = paceForecast;
     }
-    const styles = [...profileChanges, ...additionalProfiles].slice(0, settings.styles)
+    const changes = preview.racingLine
+      ? [...profileChanges, additionalProfiles[0], { linePressure: 1.9 }, { ...profileChanges[3], linePressure: 3.2 }]
+      : [...profileChanges, ...additionalProfiles];
+    const styles = changes.slice(0, settings.styles)
       .map(changes => ({ ...preview, ...changes }));
     const start = env.elapsed;
     const firstDestination = Math.min(finish, position + settings.stride);

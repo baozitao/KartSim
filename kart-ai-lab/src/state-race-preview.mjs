@@ -1,6 +1,7 @@
 import { createTechniqueEnvironment, HOLD_DRIFT_CENTERED, usesStockKeys } from './technique-environment.mjs';
 import { guideAction } from './simulator.mjs';
 import { wantsInstant } from './state-race-policy.mjs';
+import { createRacingLineProbe } from './racing-line.mjs';
 
 const envKeys=['now','elapsed','previousInput','steps','previousDistance','farthest','lastProgressAt','rewardSum','done','reason','lastAction'];
 const vehicleKeys=['state','body','wheels','runtime','clock','trackEventEffectRequests','scratch','cameraRuntimeView',
@@ -70,6 +71,7 @@ export async function createRacePreview(config) {
   forecast.record=()=>{};
   forecast.recordPose=()=>{};
   let overflow=0, earned=0;
+  let previousLine, probeLine;
   const commit=forecast.vehicle.commitDriftGauge, accumulate=forecast.vehicle.accumulateDriftGauge;
   forecast.vehicle.accumulateDriftGauge=function(...args) {
     const before=this.runtime.pendingGauge, result=accumulate.apply(this,args);
@@ -94,6 +96,11 @@ export async function createRacePreview(config) {
 
     const runtime=env.vehicle.runtime, wall=Math.min(observation[20],observation[21],observation[22]);
     const corner=wall<preview.hazard||Math.abs(observation[10]-observation[8])>.13;
+    const racingLine=preview.racingLine;
+    if(racingLine&&racingLine!==previousLine) {
+      probeLine=createRacingLineProbe(racingLine);
+      previousLine=racingLine;
+    }
     const ready=(runtime.physicsState===0&&runtime.speedSlots[0]===6)||
       (runtime.physicsState===3&&runtime.dualBoosterMode===1);
     const options=corner
@@ -121,6 +128,9 @@ export async function createRacePreview(config) {
       }
     }
     if(canMini) options.push([-1,2]);
+    const linePressure=preview.linePressure??0;
+    if(linePressure>0&&racingLine&&Math.abs(probeLine(env).lateral)>1.2&&env.vehicle.displaySpeedKmh()>160)
+      options.push([0,8],[0,14],[1,12],[2,12],[1,18],[2,18]);
 
     let snapshot;
     const start=env.elapsed, startProgress=env.courseProgress(), crashes=runtime.resultCrashCount;
@@ -172,14 +182,16 @@ export async function createRacePreview(config) {
         const capacity=Math.max(1,vehicle.tuning.driftMaxGauge);
         const recoverable=realizeFuel?Math.max(0,Math.min(earned,capacity-vehicle.runtime.committedGauge))/capacity:0;
         const sprays=realizeFuel?Math.max(0,vehicle.runtime.resultBoosterCount-runtime.resultBoosterCount):0;
+        const line=racingLine?probeLine(forecast):null;
+        const lineCost=line?Math.min(9,Math.abs(line.lateral+.13*line.sideVelocity)):0;
         outcome={advance:forecast.courseProgress()-startProgress,speed:vehicle.displaySpeedKmh(),
-          stock:vehicle.state.nitro+vehicle.mainGaugeRatio(),chargeInUse,recoverable,sprays,overflow:overflow/capacity,
+          stock:vehicle.state.nitro+vehicle.mainGaugeRatio(),chargeInUse,recoverable,sprays,lineCost,overflow:overflow/capacity,
           walls:vehicle.runtime.resultCrashCount-crashes,failed:forecast.done&&forecast.reason!=='finished'};
         cache?.leaves.set(cacheKey,outcome);
       }
       const stock=outcome.stock+preview.remaining*outcome.chargeInUse+.22*outcome.recoverable;
       const score=outcome.advance+outcome.speed*.22+preview.fuel*stock+outcome.sprays*.65
-        -preview.overflow*outcome.overflow-preview.wall*outcome.walls-(outcome.failed?500:0);
+        -linePressure*outcome.lineCost-preview.overflow*outcome.overflow-preview.wall*outcome.walls-(outcome.failed?500:0);
       if(score>best+1e-7) { best=score; chosen=option; }
     }
     run.nextPreview=env.elapsed+preview.cooldown+(corner?0:160);
