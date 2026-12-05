@@ -1,11 +1,12 @@
 export const STATE_RACE_MODE = 'state-race-v1';
 export const STATE_PREVIEW_MODE = 'state-race-preview-v1';
 export const isStateRaceMode=mode=>mode===STATE_RACE_MODE||mode===STATE_PREVIEW_MODE;
-export const defaultPreview=Object.freeze({horizon:1616,hazard:.7,cooldown:368,fuel:16,wall:40,mini:true});
+export const defaultPreview=Object.freeze({horizon:1616,hazard:.7,cooldown:368,fuel:16,wall:40,mini:true,overflow:14,remaining:.75});
 const previewFields=[['horizon',640,1920,256],['hazard',.4,.9,.14],['cooldown',160,640,128],
-  ['fuel',3,55,15],['wall',10,80,20]];
+  ['fuel',3,55,15],['wall',10,80,20],['overflow',0,40,12],['remaining',0,1.2,.3]];
 
-export function validatePreview(settings) {
+export function validatePreview(input) {
+  const settings=input?{overflow:0,remaining:0,...input}:null;
   if(!settings||previewFields.some(([key,min,max])=>!Number.isFinite(settings[key])||settings[key]<min||settings[key]>max))
     throw new Error('无效的物理预演参数');
   if(settings.horizon%16||settings.cooldown%16) throw new Error('预演时间必须与物理帧对齐');
@@ -43,7 +44,10 @@ export function wantsInstant(settings, observation, vehicle) {
 export function perturbStateRace(checkpoint, random, iteration) {
   const candidate=structuredClone(checkpoint);
   const scale=[.045,.09,.16,.028][iteration%4];
-  if(candidate.preview&&iteration%3!==2) {
+  if(candidate.preview&&iteration===0&&candidate.preview.overflow===0&&candidate.preview.remaining===0) {
+    candidate.preview.overflow=defaultPreview.overflow;
+    candidate.preview.remaining=defaultPreview.remaining;
+  } else if(candidate.preview&&iteration%3!==2) {
     const [key,min,max,width]=previewFields[iteration%previewFields.length];
     const value=candidate.preview[key]+(random.next()*2-1)*width;
     const aligned=['horizon','cooldown'].includes(key)?Math.round(value/16)*16:value;

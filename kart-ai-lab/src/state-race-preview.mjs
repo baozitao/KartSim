@@ -60,6 +60,14 @@ export async function createRacePreview(config) {
   const forecast=await createTechniqueEnvironment(config);
   forecast.record=()=>{};
   forecast.recordPose=()=>{};
+  let overflow=0;
+  const commit=forecast.vehicle.commitDriftGauge;
+  forecast.vehicle.commitDriftGauge=function(...args) {
+    const runtime=this.runtime, pending=runtime.pendingGauge, previous=runtime.committedGauge;
+    const result=commit.apply(this,args);
+    overflow+=Math.max(0,pending-Math.max(0,runtime.committedGauge-previous));
+    return result;
+  };
 
   return (env,observation,base,predict,settings,preview,run)=>{
     if(run.miniPending) {
@@ -92,6 +100,7 @@ export async function createRacePreview(config) {
     };
     let chosen=options[0], best=-Infinity;
     for(const option of options) {
+      overflow=0;
       restoreDrivingState(forecast,snapshot);
       const [action,frames]=option;
       let obs=action<0?burst(observation):drive(observation,action,frames);
@@ -101,9 +110,11 @@ export async function createRacePreview(config) {
         else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
       }
       const vehicle=forecast.vehicle;
-      const stock=vehicle.state.nitro+vehicle.mainGaugeRatio();
+      const boosting=[3,4,10].includes(vehicle.runtime.physicsState);
+      const chargeInUse=boosting ? vehicle.state.boostTime*1000/vehicle.tuning.normalBoosterTime : 0;
+      const stock=vehicle.state.nitro+vehicle.mainGaugeRatio()+preview.remaining*chargeInUse;
       const score=forecast.courseProgress()-startProgress+vehicle.displaySpeedKmh()*.22+
-        preview.fuel*stock-preview.wall*(vehicle.runtime.resultCrashCount-crashes)-
+        preview.fuel*stock-preview.overflow*overflow/Math.max(1,vehicle.tuning.driftMaxGauge)-preview.wall*(vehicle.runtime.resultCrashCount-crashes)-
         (forecast.done&&forecast.reason!=='finished'?500:0);
       if(score>best+1e-7) { best=score; chosen=option; }
     }

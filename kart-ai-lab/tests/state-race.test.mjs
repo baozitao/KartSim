@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultStateRace, validateStateRace, wantsInstant } from '../src/state-race-policy.mjs';
+import { defaultStateRace, validateStateRace, wantsInstant, defaultPreview, validatePreview } from '../src/state-race-policy.mjs';
 
 test('EX decisions respect available charge and live speed and heading', () => {
   const observation=Array(28).fill(0);
@@ -30,4 +30,13 @@ test('physical preview starts from the actual live state and does not mutate the
   assert.equal(live.elapsed,snapshot.state.elapsed);
   assert.deepEqual(live.step(3,false,8).observation,trial);
   assert.equal(live.courseProgress(),forecast.courseProgress());
+});
+
+
+test('old preview checkpoints retain their fuel scoring and new ones can price overflow', () => {
+  const {overflow,remaining,...legacy}=defaultPreview;
+  assert.equal(validatePreview(legacy).overflow,0);
+  assert.equal(validatePreview(legacy).remaining,0);
+  assert.equal(validatePreview(defaultPreview).overflow,overflow);
+  assert.equal(validatePreview(defaultPreview).remaining,remaining);
 });

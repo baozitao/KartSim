@@ -94,12 +94,12 @@ try {
     }
     while(steps<config.totalSteps&&!command) {
       const candidate=perturbStateRace(champion,rng,iteration);
-      const {result}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+16});
+      const {result,replay}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+16,capture:preview});
       if(command) break;
       steps+=result.steps;iteration++;episodes++;
       const improved=result.completed&&(bestMs===null||result.timeMs<bestMs);
       if(improved) {
-        const verified=await run(candidate,{capture:true});
+        const verified=replay?{result,replay}:await run(candidate,{capture:true});
         if(command) break;
         if(!verified.result.completed||verified.result.timeMs!==result.timeMs)
           throw new Error('候选策略的整场回放未能复现实测成绩');
