@@ -31,7 +31,7 @@ export async function createRecordedEnvironment(config) {
       vehicle.commitDriftGauge=function(...args) {
         const before=this.runtime.committedGauge, pending=this.runtime.pendingGauge;
         const value=commit.apply(this,args);
-        provenance.commit(this.runtime.committedGauge-before,pending);
+        provenance.commit(this.runtime.committedGauge-before,pending,provenance.pendingEarnedGauge);
         return value;
       };
       vehicle.accumulateSpeedGauge=function(...args) {
@@ -52,7 +52,9 @@ export async function createRecordedEnvironment(config) {
     vehicle.accumulateDriftGauge=function(...args) {
       const before=this.runtime.pendingGauge;
       const value=accumulate.apply(this,args);
-      frameCharge+=Math.max(0,this.runtime.pendingGauge-before);
+      const gain=Math.max(0,this.runtime.pendingGauge-before);
+      provenance?.accumulate(before,gain);
+      frameCharge+=gain;
       return value;
     };
     if(fresh) env.observe=()=>{

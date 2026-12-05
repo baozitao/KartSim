@@ -50,3 +50,12 @@ test('nitro accounting distinguishes committed drift charge, overflow and unavai
   assert.equal(trace.summary().nitroBottlesDiscarded,1);
   assert.equal(trace.summary().driftBottlesUsed,0);
 });
+
+test('collision-added gauge is tracked separately from lost drift earnings',()=>{
+  const trace=new NitroProvenance();
+  trace.reset();
+  trace.accumulate(0,600);
+  trace.commit(400,60000,trace.pendingEarnedGauge);
+  assert.equal(trace.summary().driftGaugeOverflow,200);
+  assert.equal(trace.summary().driftGaugeCollisionOverflow,59400);
+});

@@ -14,14 +14,23 @@ export class NitroProvenance {
     this.longestChain=0;
     this.driftGaugeCommitted=0;
     this.driftGaugeOverflow=0;
+    this.driftGaugeCollisionOverflow=0;
+    this.pendingEarnedGauge=0;
     this.passiveGaugeCommitted=0;
     this.nitroBottlesDiscarded=0;
   }
 
-  commit(amount, pending=amount) {
+  accumulate(before, amount) {
+    this.pendingEarnedGauge=Math.min(this.pendingEarnedGauge,before)+amount;
+  }
+
+  commit(amount, pending=amount, earned=pending) {
     const gain=Math.max(0,amount);
     this.driftGaugeCommitted+=gain;
-    this.driftGaugeOverflow+=Math.max(0,pending-gain);
+    const overflow=Math.max(0,Math.min(earned,pending)-gain);
+    this.driftGaugeOverflow+=overflow;
+    this.driftGaugeCollisionOverflow+=Math.max(0,pending-gain-overflow);
+    this.pendingEarnedGauge=0;
     this.quantity+=gain;
     this.freshQuantity+=gain;
   }
@@ -48,6 +57,7 @@ export class NitroProvenance {
   summary() {
     return {driftBottlesUsed:this.creditedUses,driftNitroChain:this.longestChain,
       driftGaugeCommitted:this.driftGaugeCommitted,driftGaugeOverflow:this.driftGaugeOverflow,
+      driftGaugeCollisionOverflow:this.driftGaugeCollisionOverflow,
       passiveGaugeCommitted:this.passiveGaugeCommitted,nitroBottlesDiscarded:this.nitroBottlesDiscarded};
   }
 }

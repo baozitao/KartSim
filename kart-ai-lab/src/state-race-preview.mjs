@@ -60,12 +60,18 @@ export async function createRacePreview(config) {
   const forecast=await createTechniqueEnvironment(config);
   forecast.record=()=>{};
   forecast.recordPose=()=>{};
-  let overflow=0;
-  const commit=forecast.vehicle.commitDriftGauge;
+  let overflow=0, earned=0;
+  const commit=forecast.vehicle.commitDriftGauge, accumulate=forecast.vehicle.accumulateDriftGauge;
+  forecast.vehicle.accumulateDriftGauge=function(...args) {
+    const before=this.runtime.pendingGauge, result=accumulate.apply(this,args);
+    earned=Math.min(earned,before)+Math.max(0,this.runtime.pendingGauge-before);
+    return result;
+  };
   forecast.vehicle.commitDriftGauge=function(...args) {
     const runtime=this.runtime, pending=runtime.pendingGauge, previous=runtime.committedGauge;
     const result=commit.apply(this,args);
-    overflow+=Math.max(0,pending-Math.max(0,runtime.committedGauge-previous));
+    overflow+=Math.max(0,Math.min(pending,earned)-Math.max(0,runtime.committedGauge-previous));
+    earned=0;
     return result;
   };
 
@@ -101,6 +107,7 @@ export async function createRacePreview(config) {
     let chosen=options[0], best=-Infinity;
     for(const option of options) {
       overflow=0;
+      earned=env.nitroProvenance?.pendingEarnedGauge??0;
       restoreDrivingState(forecast,snapshot);
       const [action,frames]=option;
       let obs=action<0?burst(observation):drive(observation,action,frames);
