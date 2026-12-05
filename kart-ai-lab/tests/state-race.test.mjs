@@ -143,3 +143,33 @@ test('stock start boost follows the forward press at GO and is recorded', async 
   assert.equal(env.vehicle.runtime.physicsState,0);
   assert.equal(env.replay().controls.commands.some(command=>command.kind==='start-race-booster'),false);
 });
+
+test('adaptive driving compares profiles in copies of the current race', async () => {
+  const {createAdaptiveRacePreview}=await import('../src/adaptive-race-preview.mjs');
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {snapshotDrivingState}=await import('../src/state-race-preview.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v3'};
+  const env=await createRecordedEnvironment(config);
+  const observation=env.reset();
+  const snapshot=snapshotDrivingState(env);
+  const provenance=structuredClone(env.nitroProvenance);
+  const position=env.courseProgress();
+  const run={nextStyleAt:position};
+  const preview=validatePreview({...defaultPreview,adaptiveStyle:true});
+  assert.throws(()=>validatePreview({...defaultPreview,adaptiveStyle:'true'}));
+
+  const visited=new Set();
+  const select=await createAdaptiveRacePreview(config,(_env,_obs,_action,_predict,_settings,style)=>{
+    visited.add(style.fuel);
+    return [0,32];
+  });
+  const chosen=await select(env,observation,()=>0,defaultStateRace,preview,run,()=>false);
+  assert.equal(visited.size,4);
+  assert.deepEqual(snapshotDrivingState(env),snapshot);
+  assert.deepEqual(structuredClone(env.nitroProvenance),provenance);
+  assert.equal(run.nextStyleAt,position+195);
+  visited.clear();
+  assert.equal(await select(env,observation,()=>0,defaultStateRace,preview,run,()=>false),chosen);
+  assert.equal(visited.size,0);
+});

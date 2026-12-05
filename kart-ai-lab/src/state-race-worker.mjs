@@ -9,6 +9,7 @@ import { atomicJson, readJson, taskDir } from './storage.mjs';
 import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, STATE_PREVIEW_MODE, defaultPreview, validatePreview, archiveRace } from './state-race-policy.mjs';
 
 import { compileDrivingPolicy, createRacePreview } from './state-race-preview.mjs';
+import { createAdaptiveRacePreview } from './adaptive-race-preview.mjs';
 import { canUpgradeStockSetup } from './technique-environment.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
@@ -19,7 +20,7 @@ const stateRace=validateStateRace(source.stateRace??defaultStateRace);
 const preview=config.trainingMode===STATE_PREVIEW_MODE;
 let champion={policy:{format:source.policy.format,weights:source.policy.weights},stateRace,
   ...(preview?{preview:validatePreview(source.preview??defaultPreview)}:{})};
-let planner;
+let planner, adaptivePlanner;
 let steps=progress.steps??0, iteration=progress.iteration??0, episodes=progress.episodes??0, env;
 let bestMs=progress.bestMs??null, baseline=progress.baseline??null, evaluation=progress.evaluation??null;
 let history=progress.history??[], command;
@@ -51,7 +52,11 @@ async function run(candidate,{offset=0,cap=Infinity,capture=false,evaluating=fal
   try {
     while(!env.done&&!command&&env.elapsed<cap) {
       const action=predict(obs);
-      const [selected,frames,miniTap]=planner?planner(env,obs,action,predict,candidate.stateRace,candidate.preview,state):[action,4];
+      const style=adaptivePlanner
+        ? await adaptivePlanner(env,obs,predict,candidate.stateRace,candidate.preview,state,()=>Boolean(command))
+        : candidate.preview;
+      if(command) break;
+      const [selected,frames,miniTap]=planner?planner(env,obs,action,predict,candidate.stateRace,style,state):[action,4];
       const instant=wantsInstant(candidate.stateRace,obs,env.vehicle);
       const before=env.elapsed;
       obs=env.step(selected,instant,frames,candidate.preview?.startBooster).observation;
@@ -109,7 +114,10 @@ try {
       {...legacy,dimensions:'standard-0.9x1.5x1'};
     assertCompatible(source,{...previousSignature,action:ACTION_VERSION});
   } else assertCompatible(source,env.signature);
-  if(preview) planner=await createRacePreview(config);
+  if(preview) {
+    planner=await createRacePreview(config);
+    if(champion.preview.adaptiveStyle) adaptivePlanner=await createAdaptiveRacePreview(config,planner);
+  }
   if(pending) {
     const replay=await verify(preview?[]:undefined);
     parentPort.postMessage({type:'done',patch:{...stats(),pendingEvaluation:null,

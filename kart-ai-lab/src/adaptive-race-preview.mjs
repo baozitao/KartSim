@@ -1,0 +1,72 @@
+import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { createRecordedEnvironment } from './recording.mjs';
+import { snapshotDrivingState, restoreDrivingState } from './state-race-preview.mjs';
+import { wantsInstant } from './state-race-policy.mjs';
+
+const profileChanges = [
+  {},
+  { fuel: 13, remaining: .72, wall: 36, overflow: 14, longDriftFrames: 27, horizon: 1440 },
+  { fuel: 21, remaining: .78, wall: 50, overflow: 12, longDriftFrames: 32 },
+  { fuel: 8, remaining: .92, wall: 48, overflow: 7, longDriftFrames: 28 },
+];
+
+export async function createAdaptiveRacePreview(config, plan) {
+  const simulated = await createRecordedEnvironment(config);
+  simulated.record = () => {};
+  simulated.recordPose = () => {};
+
+  return async (env, observation, predict, settings, preview, run, cancelled) => {
+    const position = env.courseProgress();
+    if (position < (run.nextStyleAt ?? 300)) return run.drivingStyle ?? preview;
+
+    const snapshot = snapshotDrivingState(env);
+    const provenance = structuredClone(env.nitroProvenance);
+    const start = env.elapsed;
+    const startCollisions = env.vehicle.runtime.resultCrashCount;
+    const destination = Math.min(env.track.length * config.laps + 15, position + 310);
+    const deadline = start + 8200;
+    let best = preview;
+    let bestCost = Infinity;
+
+    for (const changes of profileChanges) {
+      const style = { ...preview, ...changes };
+      restoreDrivingState(simulated, snapshot);
+      Object.assign(simulated.nitroProvenance, structuredClone(provenance));
+      const branch = { ...run };
+      let obs = observation;
+
+      while (!simulated.done && simulated.courseProgress() < destination && simulated.elapsed < deadline) {
+        const [action, frames] = plan(simulated, obs, predict(obs), predict, settings, style, branch);
+        const instant = wantsInstant(settings, obs, simulated.vehicle);
+        obs = simulated.step(action, instant, frames, style.startBooster).observation;
+        simulated.discardRecording();
+      }
+
+      const { vehicle } = simulated;
+      const { runtime, state } = vehicle;
+      const speed = vehicle.displaySpeedKmh();
+      const progress = simulated.courseProgress();
+      const finished = simulated.reason === 'finished';
+      const reached = finished || (!simulated.done && progress >= destination);
+      const duration = Math.max(1, vehicle.tuning.normalBoosterTime);
+      const activeFuel = [3, 4, 10].includes(runtime.physicsState) ? state.boostTime * 600 / duration : 0;
+      const fuel = state.nitro + vehicle.mainGaugeRatio() + activeFuel;
+      const overshoot = finished ? 0 : Math.min(96, (progress - destination) / Math.max(18, speed / 3.6) * 1000);
+      const collisions = runtime.resultCrashCount - startCollisions;
+      const cost = reached
+        ? simulated.elapsed - start - overshoot - 240 * fuel - 3 * speed + 95 * collisions
+        : 24000 - (progress - position);
+
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = style;
+      }
+      await yieldLoop();
+      if (cancelled()) return preview;
+    }
+
+    run.drivingStyle = best;
+    run.nextStyleAt = position + 195;
+    return best;
+  };
+}
