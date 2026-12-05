@@ -92,7 +92,19 @@ export async function createRacePreview(config) {
       : [[base,4],[0,4],[3,8],[4,8]];
     if(config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&env.previousInput.rawDriftHeld)
       options.push([HOLD_DRIFT_CENTERED,3],[HOLD_DRIFT_CENTERED,6]);
-    if(ready) options.push([5,4],[6,4],[7,4]);
+    const sustained=config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&preview.sustainedDrift;
+    const needsNitro=env.vehicle.state.nitro<2||runtime.physicsState===0;
+    if(sustained&&((env.vehicle.displaySpeedKmh()>178&&needsNitro&&runtime.driftDecay<=0)||runtime.activeDrift)) {
+      const long=preview.longDriftFrames, short=Math.round(long*2/3);
+      options.push([3,short],[4,short],[3,long],[4,long]);
+    }
+    if(ready) {
+      options.push([5,4],[6,4],[7,4]);
+      if(sustained&&needsNitro&&env.vehicle.displaySpeedKmh()>167) {
+        const long=Math.round(preview.longDriftFrames*26/36), short=Math.round(preview.longDriftFrames/3);
+        options.push([16,short],[17,short],[16,long],[17,long]);
+      }
+    }
     if(canMini) options.push([-1,2]);
 
     const snapshot=snapshotDrivingState(env);
@@ -119,7 +131,7 @@ export async function createRacePreview(config) {
       let obs=action<0?burst(observation):drive(observation,action,frames);
       while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
         const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
-        if(preview.mini&&(action===3||action===4)&&left>=2&&miniReady(forecast)) obs=burst(obs);
+        if(preview.mini&&(action===3||action===4||action===16||action===17)&&left>=2&&miniReady(forecast)) obs=burst(obs);
         else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
       }
       const vehicle=forecast.vehicle;

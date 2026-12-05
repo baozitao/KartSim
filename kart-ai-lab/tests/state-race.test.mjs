@@ -112,3 +112,11 @@ test('stock keyboard mode starts one drift per held Shift and applies real steer
   ]);
   assert.equal(env.signature.action,'stock-keys-19-v1');
 });
+
+test('stock preview accepts longer drift holds without altering older strategies', () => {
+  assert.equal(validatePreview(defaultPreview).sustainedDrift,false);
+  const settings={...defaultPreview,sustainedDrift:true,longDriftFrames:36};
+  assert.equal(validatePreview(settings).sustainedDrift,true);
+  assert.equal(validatePreview(settings).longDriftFrames,36);
+  assert.throws(()=>validatePreview({...settings,longDriftFrames:36.5}));
+});
