@@ -195,3 +195,21 @@ test('adaptive profiles reuse the same physical predictions with different scori
   assert.deepEqual(cached,original);
   assert.equal(forecastCache.leaves.size,entries);
 });
+
+test('fuel forecasts validate their shape and estimate upcoming refill from race geometry', async () => {
+  const {createFuelForecast}=await import('../src/fuel-forecast.mjs');
+  const layers=[[11,42],[42,26],[26,3]].map(([inputs,outputs])=>({
+    weights:Array.from({length:outputs},()=>Array(inputs).fill(0)),bias:Array(outputs).fill(0),
+  }));
+  layers[0].weights[0][9]=1;
+  layers[1].weights[0][0]=1;
+  layers[2].weights[1][0]=1;
+  const model={mean:Array(11).fill(0),scale:Array(11).fill(1),layers};
+  assert.throws(()=>validatePreview({...defaultPreview,fuelForecast:model}));
+  const preview=validatePreview({...defaultPreview,adaptiveStyle:true,fuelForecast:model});
+  assert.throws(()=>validatePreview({...preview,fuelForecast:{...model,scale:Array(11).fill(0)}}));
+  const route=[[0,0,0],[0,400,0],[70,400,0],[70,0,0],[0,0,0]];
+  const predict=createFuelForecast(preview.fuelForecast,route);
+  assert.equal(predict(250,0,0),0);
+  assert.ok(predict(250,250,0)>predict(250,160,0));
+});

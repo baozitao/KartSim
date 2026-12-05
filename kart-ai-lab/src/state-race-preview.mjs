@@ -93,6 +93,12 @@ export async function createRacePreview(config) {
     if(config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&env.previousInput.rawDriftHeld)
       options.push([HOLD_DRIFT_CENTERED,3],[HOLD_DRIFT_CENTERED,6]);
     const sustained=config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&preview.sustainedDrift;
+    const realizeFuel=Boolean(preview.fuelForecast);
+    if(realizeFuel&&sustained&&runtime.driftGaugeWindow&&runtime.activeDrift) {
+      const space=Math.max(0,Math.max(1,env.vehicle.tuning.driftMaxGauge)-runtime.committedGauge);
+      if((env.nitroProvenance?.pendingEarnedGauge??0)>.72*space)
+        options.push([0,2],[1,2],[2,2],[0,10],[1,10],[2,10]);
+    }
     const needsNitro=env.vehicle.state.nitro<2||runtime.physicsState===0;
     if(sustained&&((env.vehicle.displaySpeedKmh()>178&&needsNitro&&runtime.driftDecay<=0)||runtime.activeDrift)) {
       const long=preview.longDriftFrames, short=Math.round(long*2/3);
@@ -118,6 +124,15 @@ export async function createRacePreview(config) {
       const released=drive(obs,11,1);
       return forecast.done?released:drive(released,steerWithThrottle(predict(released)),1);
     };
+    const continueAction=obs=>{
+      const candidate=predict(obs);
+      if(!realizeFuel||candidate>2) return candidate;
+      const vehicle=forecast.vehicle, r=vehicle.runtime;
+      const ready=r.physicsState===0&&r.speedSlots[0]===6&&!r.speedSlotDisabled[0]||
+        r.physicsState===3&&r.dualBoosterMode===1;
+      const open=Math.min(obs[20],obs[21],obs[22])>.34&&Math.abs(obs[10])<.43;
+      return ready&&open&&vehicle.displaySpeedKmh()>=165?candidate+5:candidate;
+    };
     let chosen=options[0], best=-Infinity;
     const tried=new Set();
     const cache=run.forecastCache;
@@ -125,7 +140,7 @@ export async function createRacePreview(config) {
       const key=option[0]*64+option[1];
       if(tried.has(key)) continue;
       tried.add(key);
-      const cacheKey=cache?`${run.forecastPath}:${preview.horizon}:${Number(preview.mini)}:${key}`:'';
+      const cacheKey=cache?`${run.forecastPath}:${preview.horizon}:${Number(preview.mini)}:${Number(realizeFuel)}:${key}`:'';
       let outcome=cache?.leaves.get(cacheKey);
       if(!outcome) {
         overflow=0;
@@ -137,17 +152,24 @@ export async function createRacePreview(config) {
         while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
           const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
           if(preview.mini&&(action===3||action===4||action===16||action===17)&&left>=2&&miniReady(forecast)) obs=burst(obs);
-          else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
+          else {
+            const cadence=realizeFuel?(preview.mini?12:8):(preview.mini?16:12);
+            obs=drive(obs,continueAction(obs),Math.min(cadence,left));
+          }
         }
         const vehicle=forecast.vehicle;
         const boosting=[3,4,10].includes(vehicle.runtime.physicsState);
         const chargeInUse=boosting ? vehicle.state.boostTime*1000/vehicle.tuning.normalBoosterTime : 0;
+        const capacity=Math.max(1,vehicle.tuning.driftMaxGauge);
+        const recoverable=realizeFuel?Math.max(0,Math.min(earned,capacity-vehicle.runtime.committedGauge))/capacity:0;
+        const sprays=realizeFuel?Math.max(0,vehicle.runtime.resultBoosterCount-runtime.resultBoosterCount):0;
         outcome={advance:forecast.courseProgress()-startProgress,speed:vehicle.displaySpeedKmh(),
-          stock:vehicle.state.nitro+vehicle.mainGaugeRatio(), chargeInUse, overflow:overflow/Math.max(1,vehicle.tuning.driftMaxGauge),
+          stock:vehicle.state.nitro+vehicle.mainGaugeRatio(),chargeInUse,recoverable,sprays,overflow:overflow/capacity,
           walls:vehicle.runtime.resultCrashCount-crashes,failed:forecast.done&&forecast.reason!=='finished'};
         cache?.leaves.set(cacheKey,outcome);
       }
-      const score=outcome.advance+outcome.speed*.22+preview.fuel*(outcome.stock+preview.remaining*outcome.chargeInUse)
+      const stock=outcome.stock+preview.remaining*outcome.chargeInUse+.22*outcome.recoverable;
+      const score=outcome.advance+outcome.speed*.22+preview.fuel*stock+outcome.sprays*.65
         -preview.overflow*outcome.overflow-preview.wall*outcome.walls-(outcome.failed?500:0);
       if(score>best+1e-7) { best=score; chosen=option; }
     }

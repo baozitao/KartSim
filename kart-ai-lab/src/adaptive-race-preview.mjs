@@ -2,6 +2,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises';
 import { createRecordedEnvironment } from './recording.mjs';
 import { snapshotDrivingState, restoreDrivingState } from './state-race-preview.mjs';
 import { wantsInstant } from './state-race-policy.mjs';
+import { createFuelForecast } from './fuel-forecast.mjs';
 
 const profileChanges = [
   {},
@@ -14,6 +15,7 @@ export async function createAdaptiveRacePreview(config, plan) {
   const simulated = await createRecordedEnvironment(config);
   simulated.record = () => {};
   simulated.recordPose = () => {};
+  let savedFuelModel, forecastFuel;
 
   return async (env, observation, predict, settings, preview, run, cancelled) => {
     const position = env.courseProgress();
@@ -23,7 +25,14 @@ export async function createAdaptiveRacePreview(config, plan) {
     const provenance = structuredClone(env.nitroProvenance);
     const start = env.elapsed;
     const startCollisions = env.vehicle.runtime.resultCrashCount;
-    const destination = Math.min(env.track.length * config.laps + 15, position + 310);
+    const fuelModel = preview.fuelForecast;
+    if (fuelModel && fuelModel !== savedFuelModel) {
+      forecastFuel = createFuelForecast(fuelModel, env.track.route);
+      savedFuelModel = fuelModel;
+    }
+    const ahead = fuelModel ? 350 : 310;
+    const stride = fuelModel ? 235 : 195;
+    const destination = Math.min(env.track.length * config.laps + 15, position + ahead);
     const deadline = start + 8200;
     // Profiles starting from the same snapshot share deterministic input prefixes.
     const forecastCache = { branches: new Map(), leaves: new Map() };
@@ -54,12 +63,16 @@ export async function createAdaptiveRacePreview(config, plan) {
       const finished = simulated.reason === 'finished';
       const reached = finished || (!simulated.done && progress >= destination);
       const duration = Math.max(1, vehicle.tuning.normalBoosterTime);
-      const activeFuel = [3, 4, 10].includes(runtime.physicsState) ? state.boostTime * 600 / duration : 0;
+      const activeFuel = [3, 4, 10].includes(runtime.physicsState) ? state.boostTime * .6 / (duration / 1000) : 0;
       const fuel = state.nitro + vehicle.mainGaugeRatio() + activeFuel;
       const overshoot = finished ? 0 : Math.min(96, (progress - destination) / Math.max(18, speed / 3.6) * 1000);
       const collisions = runtime.resultCrashCount - startCollisions;
+      const future = fuelModel && !finished ? forecastFuel(progress, speed, fuel) : 3;
+      const dry = Math.max(0, Math.min(1, (2.15 - future) / 1.6));
+      const shortage = fuelModel && !finished ? Math.max(0, .68 + 1.12 * dry - fuel) : 0;
       const cost = reached
-        ? simulated.elapsed - start - overshoot - 240 * fuel - 3 * speed + 95 * collisions
+        ? simulated.elapsed - start - overshoot - (fuelModel ? 200 : 240) * fuel - 3 * speed +
+          (fuelModel ? 120 : 95) * collisions + shortage * (205 + 330 * dry)
         : 24000 - (progress - position);
 
       if (cost < bestCost) {
@@ -71,7 +84,7 @@ export async function createAdaptiveRacePreview(config, plan) {
     }
 
     run.drivingStyle = best;
-    run.nextStyleAt = position + 195;
+    run.nextStyleAt = position + stride;
     return best;
   };
 }
