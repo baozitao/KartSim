@@ -18,7 +18,7 @@ import { EXIT_DRIVE_MODE, validateExitWeights } from './exit-control.mjs';
 import { FREE_DRIVE_MODE, validateFreeDrive } from './free-drive.mjs';
 import { FreshPolicy } from './fresh-policy.mjs';
 import { MATCHED_DRIFT_MODE } from './matched-drift.mjs';
-import { FRESH_NITRO_MODE } from './fresh-nitro.mjs';
+import { FRESH_NITRO_MODE, CONTINUOUS_NITRO_MODE, usesFreshPolicy } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
@@ -27,7 +27,7 @@ const activeStates = new Set(['running', 'loading', 'evaluating', 'pausing', 'st
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const MAX_WORKERS = Math.max(1, Math.min(2, Number(process.env.KART_AI_WORKERS) || availableParallelism() - 2));
 
-const isFreshMode=mode=>mode===FRESH_NITRO_MODE||mode===MATCHED_DRIFT_MODE;
+const isFreshMode=mode=>usesFreshPolicy(mode)||mode===MATCHED_DRIFT_MODE;
 const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE || mode === EXIT_DRIVE_MODE || mode === BRANCH_EXIT_MODE;
 
 function validateTrainingConfig(input) {
@@ -207,7 +207,8 @@ export async function createLabServer(options = {}) {
               !(config.trainingMode === FREE_DRIVE_MODE && source.config.trainingMode === NITRO_MODE) &&
               !(config.trainingMode === EXIT_DRIVE_MODE && source.config.trainingMode === FREE_DRIVE_MODE) &&
               !(config.trainingMode === BRANCH_EXIT_MODE && source.config.trainingMode === EXIT_DRIVE_MODE) &&
-              !(config.trainingMode===MATCHED_DRIFT_MODE&&source.config.trainingMode===FRESH_NITRO_MODE))
+              !(config.trainingMode===MATCHED_DRIFT_MODE&&source.config.trainingMode===FRESH_NITRO_MODE) &&
+              !(config.trainingMode===CONTINUOUS_NITRO_MODE&&isFreshMode(source.config.trainingMode)))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';

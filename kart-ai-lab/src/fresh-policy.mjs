@@ -1,7 +1,7 @@
 import * as tf from '@tensorflow/tfjs';
 import { guideAction } from './simulator.mjs';
 import { TECHNIQUE_ACTIONS } from './technique-environment.mjs';
-import { nitroStateSize, longDrifts, boostActions } from './fresh-nitro.mjs';
+import { nitroStateSize, longDrifts, boostActions, CONTINUOUS_NITRO_MODE } from './fresh-nitro.mjs';
 
 import { chosenDrift, validateMatchedDrift } from './matched-drift.mjs';
 import { Random } from './policy.mjs';
@@ -24,7 +24,10 @@ export function computeGAE(samples, bootstrapValue, gamma = 0.99, lambda = 0.95)
 let policySerial = 0;
 export class FreshPolicy {
   constructor(config, checkpoint) {
-    this.matchedDrift=checkpoint?.matchedDrift??[];
+    const continuous=config.trainingMode===CONTINUOUS_NITRO_MODE;
+    this.matchedDrift=continuous ? [] : checkpoint?.matchedDrift??[];
+    // Sample near the inherited driving policy. Use the same distribution in PPO updates.
+    this.actionTemperature=continuous ? 0.10 : 1;
     validateMatchedDrift(this.matchedDrift);
     this.config = config; this.rng = new Random(config.seed);
     this.prefix = `p${policySerial++}_`;
@@ -54,7 +57,7 @@ export class FreshPolicy {
     const blocked=tf.tensor1d(Array.from({length:this.actions},(_,action)=>boostActions.includes(action)?1:0));
     const logits=h2.matMul(wa).add(ba).add(prior.mul(this.config.guidance))
       .sub(tf.scalar(1).sub(canBoost).mul(blocked).mul(1e6));
-    return { logits,
+    return { logits: this.actionTemperature===1 ? logits : logits.div(this.actionTemperature),
       value: h2.matMul(wv).add(bv).reshape([-1]) };
   }
 

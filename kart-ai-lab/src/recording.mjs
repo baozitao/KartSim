@@ -1,6 +1,6 @@
 import { KartEnvironment, ACTIONS } from './simulator.mjs';
 import { createTechniqueEnvironment, TECHNIQUE_ACTIONS } from './technique-environment.mjs';
-import { FRESH_NITRO_MODE, longDrifts, boostedPhysics, movementReward, practiceStarts } from './fresh-nitro.mjs';
+import { FRESH_NITRO_MODE, longDrifts, boostedPhysics, movementReward, practiceStarts, usesFreshPolicy, CONTINUOUS_NITRO_MODE } from './fresh-nitro.mjs';
 import { NitroCycle } from './nitro-cycle.mjs';
 import { MATCHED_DRIFT_MODE, NitroProvenance } from './matched-drift.mjs';
 import { DriftTelemetry } from './drift-telemetry.mjs';
@@ -9,15 +9,16 @@ import { DriftTelemetry } from './drift-telemetry.mjs';
 // Each row covers the actual interval for one decision, including a shortened finish.
 export async function createRecordedEnvironment(config) {
   const matched=config.trainingMode===MATCHED_DRIFT_MODE;
-  const fresh=matched||config.trainingMode===FRESH_NITRO_MODE;
-  const provenance=matched?new NitroProvenance():null;
+  const continuous=config.trainingMode===CONTINUOUS_NITRO_MODE;
+  const fresh=matched||usesFreshPolicy(config.trainingMode);
+  const provenance=(matched||continuous)?new NitroProvenance():null;
   provenance?.reset();
   const env = await (fresh?createTechniqueEnvironment(config):KartEnvironment.create(config));
   if(provenance) env.nitroProvenance=provenance;
   const actions=fresh ? [...TECHNIQUE_ACTIONS,...longDrifts.map(({action,frames})=>({
     ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] : ACTIONS;
   let nitro=null,drift=null,stepCharge=0,sprayCount=0,frameCharge=0,practiceWindow=0;
-  if(fresh) env.practiceStarts=practiceStarts(env.track,env.world);
+  if(fresh&&!continuous) env.practiceStarts=practiceStarts(env.track,env.world);
   if(fresh) {
     env.signature={...env.signature,rules:FRESH_NITRO_MODE,observation:'route-boost-32-v1',action:'kart-22-duration-v1',actionFrames:'4/12/24'};
     nitro=new NitroCycle(); drift=new DriftTelemetry();
@@ -68,7 +69,7 @@ export async function createRecordedEnvironment(config) {
     env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount,
       ...(provenance?{driftBottlesUsed:provenance.creditedUses,driftNitroChain:provenance.longestChain}:{})});
   }
-  const timePenalty = config.timePenaltyPerSecond;
+  const timePenalty = config.timePenaltyPerSecond ?? (continuous ? 0.37 : undefined);
   const reset = env.reset.bind(env), step = env.step.bind(env), replay = env.replay.bind(env);
   const handleCommand = env.vehicle.handleDrivingCommand;
   let samples = [], commands = [], startOffset = 0, captureAt = null;
@@ -116,7 +117,7 @@ export async function createRecordedEnvironment(config) {
       env.lastAction=action;
       if(fresh) {
         const dt=env.elapsed-start;
-        const adjustment=movementReward({advance:env.previousDistance-distance,dt,charge:stepCharge,
+        const adjustment=continuous ? 0 : movementReward({advance:env.previousDistance-distance,dt,charge:stepCharge,
           gauge:env.vehicle.tuning.driftMaxGauge,boostedMs:nitro.boostedMs-beforeBoost,speedKmh:env.vehicle.displaySpeedKmh()});
         env.rewardSum+=adjustment;
         if(!env.done&&practiceWindow&&env.elapsed>=practiceWindow) {

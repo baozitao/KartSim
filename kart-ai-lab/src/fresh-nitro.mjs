@@ -1,4 +1,6 @@
 export const FRESH_NITRO_MODE='nitro-ppo-v1';
+export const CONTINUOUS_NITRO_MODE='nitro-ppo-continuous-v1';
+export const usesFreshPolicy=mode=>mode===FRESH_NITRO_MODE||mode===CONTINUOUS_NITRO_MODE;
 export const nitroStateSize=32;
 export const longDrifts=Object.freeze([
   {action:3,frames:12},{action:4,frames:12},{action:3,frames:24},{action:4,frames:24},
