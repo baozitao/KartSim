@@ -1,4 +1,4 @@
-import { createTechniqueEnvironment } from './technique-environment.mjs';
+import { createTechniqueEnvironment, HOLD_DRIFT_CENTERED, STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
 import { guideAction } from './simulator.mjs';
 import { wantsInstant } from './state-race-policy.mjs';
 
@@ -90,6 +90,8 @@ export async function createRacePreview(config) {
     const options=corner
       ? [[base,4],[0,4],[1,4],[2,4],[3,8],[4,8],[3,16],[4,16],[1,8],[2,8]]
       : [[base,4],[0,4],[3,8],[4,8]];
+    if(config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&env.previousInput.rawDriftHeld)
+      options.push([HOLD_DRIFT_CENTERED,3],[HOLD_DRIFT_CENTERED,6]);
     if(ready) options.push([5,4],[6,4],[7,4]);
     if(canMini) options.push([-1,2]);
 

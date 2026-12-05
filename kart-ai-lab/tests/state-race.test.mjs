@@ -95,3 +95,20 @@ test('the archive retains distinguishable pace and fuel results around the stock
   assert.equal(archiveRace(archive,{id:'faster-boosting'},steadier),true);
   assert.equal(archive.size,2);
 });
+
+test('stock keyboard mode starts one drift per held Shift and applies real steering release edges', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v3'};
+  const env=await createRecordedEnvironment(config);
+  env.step(3,false,8);
+  env.step(4,false,8);
+  env.step(18,false,3);
+  env.step(0,false,4);
+  const edges=env.replay().controls.commands.filter(command=>command.kind.startsWith('drift'));
+  assert.deepEqual(edges.map(({kind,active,direction})=>[kind,active,direction]),[
+    ['drift-start',undefined,-1],['drift-stop',true,undefined],
+    ['drift-stop',true,undefined],['drift-stop',false,undefined],
+  ]);
+  assert.equal(env.signature.action,'stock-keys-19-v1');
+});

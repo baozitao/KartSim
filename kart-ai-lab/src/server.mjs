@@ -21,7 +21,7 @@ import { MATCHED_DRIFT_MODE } from './matched-drift.mjs';
 import { FRESH_NITRO_MODE, CONTINUOUS_NITRO_MODE, usesFreshPolicy } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
 import { isStateRaceMode, STATE_PREVIEW_MODE, validateStateRace, validatePreview } from './state-race-policy.mjs';
-import { isStockBlackKnightSetup, STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
+import { canUpgradeStockSetup, isStockBlackKnightSetup } from './technique-environment.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
@@ -222,7 +222,7 @@ export async function createLabServer(options = {}) {
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
           if (source.config.vehicleSetup && source.config.vehicleSetup !== config.vehicleSetup &&
-              !(source.config.vehicleSetup === 'cn-stock-v1' && config.vehicleSetup === STOCK_BLACK_KNIGHT_SETUP))
+              !canUpgradeStockSetup(source.config.vehicleSetup, config.vehicleSetup))
             throw new Error('继承原厂参数模型时需使用相同车辆配置');
           if(isStateRaceMode(config.trainingMode)) config.guidance=source.technique?.baseGuidance??source.config.guidance;
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';

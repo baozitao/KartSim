@@ -1,5 +1,5 @@
 import { KartEnvironment, ACTIONS } from './simulator.mjs';
-import { createTechniqueEnvironment, TECHNIQUE_ACTIONS } from './technique-environment.mjs';
+import { createTechniqueEnvironment, TECHNIQUE_ACTIONS, STOCK_KEY_ACTIONS, STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
 import { FRESH_NITRO_MODE, longDrifts, boostedPhysics, movementReward, practiceStarts, usesFreshPolicy, CONTINUOUS_NITRO_MODE } from './fresh-nitro.mjs';
 import { NitroCycle } from './nitro-cycle.mjs';
 import { MATCHED_DRIFT_MODE, NitroProvenance } from './matched-drift.mjs';
@@ -19,7 +19,8 @@ export async function createRecordedEnvironment(config) {
   const env = await (fresh||preview?createTechniqueEnvironment(config):KartEnvironment.create(config));
   if(provenance) env.nitroProvenance=provenance;
   const actions=fresh ? [...TECHNIQUE_ACTIONS,...longDrifts.map(({action,frames})=>({
-    ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] : ACTIONS;
+    ...TECHNIQUE_ACTIONS[action],name:`${TECHNIQUE_ACTIONS[action].name} · ${frames*16}ms`}))] :
+    config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP ? STOCK_KEY_ACTIONS : ACTIONS;
   let nitro=null,drift=null,stepCharge=0,sprayCount=0,frameCharge=0,practiceWindow=0;
   if(fresh&&!continuous) env.practiceStarts=practiceStarts(env.track,env.world);
   if(fresh||stateRace) {

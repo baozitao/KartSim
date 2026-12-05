@@ -81,7 +81,7 @@ function renderParents() {
   $('reward-mode').title = continuous ? '按实际赛道推进和经过的时间计分' : matched ? '同一入弯状态比较普通转向和漂移的后续进度' : fresh ? '对实际漂移集气和有效加速给分' : branch ? '比较相同出弯状态下的局部试走，完赛时要求氮气覆盖率不低于 30%' : exit ? '逐步选择松漂、回正和喷氮，按用时、碰撞和覆盖评分' : free ? '逐步自主选择，按整场表现评分' : nitro ? '氮气循环使用整场完赛时间、覆盖率、最长断氮和有效衔接评分' : mode ? '技巧专项使用出弯用时、碰撞及实际触发评分' : '';
   $('guidance').title = mode && !fresh ? '技巧专项沿用起始模型的基础驾驶' : '';
   $('training-form-note').textContent = stateRace ? '从实时车况决定油门、漂移、喷氮和 EX；按整圈实跑计时筛选策略' : continuous ? '连续驾驶并更新网络；同一发车点，以完赛时间选最佳模型' : matched ? '真实消耗漂移产生的氮气且追回时间才给起手动作记分' : fresh ? '随机初始化，学习漂移、集气和实际加速' : branch ? '从相同出弯状态分支试走，最后复测两圈' : free || exit ? '同一起点和不同入弯速度、氮气库存分别复测两圈' : nitro ? '复测两圈，统计氮气覆盖率和最长断氮' : mode ? '技巧专项按出弯用时、碰撞和实际触发评分' : 'PPO 训练无需 API Key';
-  if (stock) $('training-form-note').textContent='使用原厂黑骑士迅的车身、轮位和变形动力，按标准发车两圈用时筛选策略';
+  if (stock) $('training-form-note').textContent='使用原厂黑骑士迅参数和游戏键位逻辑，按标准发车两圈用时筛选策略';
   const [referenceId = '', player = '0'] = $('reference').value.split(':');
   const matches = state.tasks.filter(t => ((t.config.trainingMode || '') === mode || (stateRace && (!t.config.trainingMode || ['technique-v1','nitro-cycle-v1','state-race-v1','state-race-preview-v1'].includes(t.config.trainingMode))) || (continuous && ['nitro-ppo-v1','nitro-ppo-paired-v1'].includes(t.config.trainingMode)) || (matched && t.config.trainingMode === 'nitro-ppo-v1') || (nitro && t.config.trainingMode === 'technique-v1') || (free && t.config.trainingMode === 'nitro-cycle-v1') || (exit && t.config.trainingMode === 'free-drive-v1') || (branch && t.config.trainingMode === 'free-drive-exit-v1')) && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
   $('parent').innerHTML = (fresh ? '<option value="">全新随机权重</option>' : mode ? '<option value="">请选择技巧专项模型</option>' : '<option value="">全新模型 · 路线引导</option>') + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
@@ -363,7 +363,7 @@ $('train-form').addEventListener('submit', e => {
     const [parentId, parentCheckpoint] = $('parent').value.split(':');
     const trainingMode = $('training-mode').value;
     const vehicleId = Number($('vehicle').value);
-    const vehicleSetup = trainingMode === 'state-race-preview-v1' && vehicleId === 1574 ? 'cn-stock-v2' : undefined;
+    const vehicleSetup = trainingMode === 'state-race-preview-v1' && vehicleId === 1574 ? 'cn-stock-v3' : undefined;
     if (trainingMode && !['nitro-ppo-v1','nitro-ppo-continuous-v1'].includes(trainingMode) && !parentId) throw new Error('请选择技巧专项的起始模型');
     const [referenceId = '', referencePlayer = '0'] = $('reference').value.split(':');
     const reward = trainingMode || $('reward-mode').value === 'timed' ? timingReward : {};
