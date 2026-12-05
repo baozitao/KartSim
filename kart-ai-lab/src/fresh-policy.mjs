@@ -45,6 +45,8 @@ export class FreshPolicy {
         (i % 2 ? tf.zeros(shape) : tf.randomNormal(shape, 0, i === 4 ? 0.01 : Math.sqrt(1 / shape[0]), 'float32', config.seed + i));
       return tf.variable(initial, true, `${this.prefix}${i}`);
     }));
+    // Keep the inherited driving features stable when adapting to a new reward.
+    this.trainable = continuous ? this.variables.slice(4) : this.variables;
     if (checkpoint?.rngState !== undefined) this.rng.state = checkpoint.rngState >>> 0;
     this.optimizer = tf.train.adam(config.learningRate);
   }
@@ -103,7 +105,7 @@ export class FreshPolicy {
             const valueLoss = out.value.sub(ret).square().mean().mul(0.5);
             const entropy = logProbs.exp().mul(logProbs).sum(1).mean().neg();
             return policyLoss.add(valueLoss).sub(entropy.mul(c.entropy));
-          }, this.variables);
+          }, this.trainable);
           const norm = tf.sqrt(tf.addN(Object.values(grads).map(g => g.square().sum())));
           const factor = tf.minimum(tf.scalar(1), tf.scalar(0.5).div(norm.add(1e-8)));
           this.optimizer.applyGradients(Object.fromEntries(Object.entries(grads).map(([n, g]) => [n, g.mul(factor)])));

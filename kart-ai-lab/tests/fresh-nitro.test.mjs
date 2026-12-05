@@ -24,3 +24,21 @@ test('practice reaches its time limit as a truncated transition and can immediat
   env.reset();
   assert.equal(env.step(0).done,false);
 });
+
+test('continuous PPO preserves inherited features while updating its output layers', async () => {
+  const {FreshPolicy}=await import('../src/fresh-policy.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const policy=new FreshPolicy({...DEFAULT_CONFIG,trainingMode:'nitro-ppo-continuous-v1'});
+  try {
+    const observation=Array(32).fill(0);
+    observation[9]=1; observation[11]=1; observation[13]=1; observation[15]=1;
+    const before=await policy.serialize();
+    const decision=policy.predict(observation);
+    policy.update([{observation,...decision,reward:1,done:true}],0);
+    const after=await policy.serialize();
+    assert.deepEqual(after.weights.slice(0,4),before.weights.slice(0,4));
+    assert.notDeepEqual(after.weights.slice(6),before.weights.slice(6));
+  } finally {
+    policy.dispose();
+  }
+});
