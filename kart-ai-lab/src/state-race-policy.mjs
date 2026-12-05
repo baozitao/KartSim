@@ -2,7 +2,7 @@ export const STATE_RACE_MODE = 'state-race-v1';
 export const STATE_PREVIEW_MODE = 'state-race-preview-v1';
 export const isStateRaceMode=mode=>mode===STATE_RACE_MODE||mode===STATE_PREVIEW_MODE;
 export const defaultPreview=Object.freeze({horizon:1616,hazard:.7,cooldown:368,fuel:16,wall:40,mini:true,
-  overflow:14,remaining:.75,sustainedDrift:false,longDriftFrames:36});
+  overflow:14,remaining:.75,sustainedDrift:false,longDriftFrames:36,startBooster:false});
 const previewFields=[['horizon',640,1920,256],['hazard',.4,.9,.14],['cooldown',160,640,128],
   ['fuel',3,55,15],['wall',10,80,20],['overflow',0,40,12],['remaining',0,1.2,.3],['longDriftFrames',20,48,10]];
 
@@ -12,10 +12,10 @@ export function validatePreview(input) {
     throw new Error('无效的物理预演参数');
   if(settings.horizon%16||settings.cooldown%16||!Number.isInteger(settings.longDriftFrames))
     throw new Error('预演时间必须与物理帧对齐');
-  if([settings.mini,settings.sustainedDrift].some(value=>value!==undefined&&typeof value!=='boolean'))
+  if([settings.mini,settings.sustainedDrift,settings.startBooster].some(value=>value!==undefined&&typeof value!=='boolean'))
     throw new Error('无效的预演技巧选项');
   return {...Object.fromEntries(previewFields.map(([key])=>[key,settings[key]])),
-    mini:settings.mini??false,sustainedDrift:settings.sustainedDrift??false};
+    mini:settings.mini??false,sustainedDrift:settings.sustainedDrift??false,startBooster:settings.startBooster??false};
 }
 
 const fields = [

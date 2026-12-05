@@ -121,10 +121,16 @@ export async function createRecordedEnvironment(config) {
     return env.observe();
   };
   env.discardRecording=()=>{ env.frames.length=0; env.poses.length=0; samples.length=0; commands.length=0; };
-  env.step = (action, instant=false, frames=4) => {
+  env.step = (action, instant=false, frames=4, startBooster=false) => {
     const start = env.elapsed;
     captureAt = start;
     try {
+      if (startBooster && preview && config.vehicleSetup === STOCK_BLACK_KNIGHT_SETUP &&
+          start <= 100 && actions[action]?.forward && !env.previousInput.forward &&
+          env.vehicle.runtime.physicsState === 0) {
+        env.vehicle.startRaceBooster();
+        commands.push({ timeMs: start, kind: 'start-race-booster' });
+      }
       if(stateRace&&instant) env.vehicle.handleDrivingCommand({kind:'instant-acceleration'},{forward:1});
       const extended=fresh?longDrifts[action-TECHNIQUE_ACTIONS.length]:null;
       const distance=fresh?env.previousDistance:0, beforeBoost=fresh?nitro.boostedMs:0;

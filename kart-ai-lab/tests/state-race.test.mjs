@@ -120,3 +120,26 @@ test('stock preview accepts longer drift holds without altering older strategies
   assert.equal(validatePreview(settings).longDriftFrames,36);
   assert.throws(()=>validatePreview({...settings,longDriftFrames:36.5}));
 });
+
+test('stock start boost follows the forward press at GO and is recorded', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const {startBooster,...legacy}=defaultPreview;
+  assert.equal(validatePreview(legacy).startBooster,false);
+  assert.equal(validatePreview({...legacy,startBooster:true}).startBooster,true);
+  assert.throws(()=>validatePreview({...legacy,startBooster:1}));
+
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v3'};
+  const env=await createRecordedEnvironment(config);
+  env.step(0,false,4,true);
+  assert.equal(env.vehicle.runtime.physicsState,1);
+  assert.equal(env.vehicle.state.nitro,0);
+  assert.deepEqual(env.replay().controls.commands.filter(command=>command.kind==='start-race-booster'),
+    [{timeMs:0,kind:'start-race-booster'}]);
+
+  env.reset();
+  env.step(11,false,7,true);
+  env.step(0,false,4,true);
+  assert.equal(env.vehicle.runtime.physicsState,0);
+  assert.equal(env.replay().controls.commands.some(command=>command.kind==='start-race-booster'),false);
+});

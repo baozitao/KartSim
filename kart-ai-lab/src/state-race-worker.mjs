@@ -54,7 +54,7 @@ async function run(candidate,{offset=0,cap=Infinity,capture=false,evaluating=fal
       const [selected,frames,miniTap]=planner?planner(env,obs,action,predict,candidate.stateRace,candidate.preview,state):[action,4];
       const instant=wantsInstant(candidate.stateRace,obs,env.vehicle);
       const before=env.elapsed;
-      obs=env.step(selected,instant,frames).observation;
+      obs=env.step(selected,instant,frames,candidate.preview?.startBooster).observation;
       if(env.vehicle.displaySpeedKmh()>=260) highSpeedMs+=env.elapsed-before;
       if(instant&&env.vehicle.runtime.instantAccelerationActive) instantUses++;
       if(miniTap&&env.vehicle.runtime.physicsState===2) miniUses++;
