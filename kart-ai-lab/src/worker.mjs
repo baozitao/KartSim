@@ -2,7 +2,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import path from 'node:path';
 import { appendFileSync } from 'node:fs';
 import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { FRESH_NITRO_MODE, nitroRank } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
+import { FreshPolicy } from './fresh-policy.mjs';
 import { Policy, assertCompatible, summarizeEvaluation } from './policy.mjs';
 import { atomicJson, readJson, taskDir } from './storage.mjs';
 
@@ -16,16 +18,25 @@ try {
   const env = await createRecordedEnvironment(c);
   const checkpoint = checkpointFile ? readJson(checkpointFile) : null;
   if (checkpoint) assertCompatible(checkpoint, env.signature);
-  policy = new Policy(c, checkpoint?.policy);
+  policy = new (c.trainingMode===FRESH_NITRO_MODE?FreshPolicy:Policy)(c, checkpoint?.policy);
   await policy.restoreOptimizer(checkpoint?.policy);
   // Resuming the same task keeps counters. A child task starts its own budget.
   const progress = checkpoint?.taskId === task.id ? checkpoint.progress : task;
   let steps = progress.steps || 0, iteration = progress.iteration || 0, episodes = progress.episodes || 0;
+  let bestRank=progress.bestRank??-Infinity;
   let bestMs = progress.bestMs ?? null, history = progress.history || [], evaluation = progress.evaluation || null;
   let trainedMs = progress.trainedMs || 0, lastTick = Date.now(), lastEmit = 0;
-  let observation = env.reset();
+  let observation = env.reset(), practice=false;
+  function nextEpisode() {
+    const offset=(policy.rng.next()-.5)*.8;
+    const starts=env.practiceStarts;
+    practice=Boolean(starts?.length)&&episodes%3!==0;
+    if(!practice) return env.reset(offset);
+    const start=starts[Math.floor(policy.rng.next()*starts.length)];
+    return env.reset(offset,{...start,speed:44+18*policy.rng.next(),stock:episodes%2,gauge:.15+.68*policy.rng.next()});
+  }
   let lastResult = progress.lastResult || null;
-  const stats = () => ({ steps, iteration, episodes, bestMs, history, evaluation, trainedMs, lastResult });
+  const stats = () => ({ steps, iteration, episodes, bestMs, ...(c.trainingMode===FRESH_NITRO_MODE?{bestRank:Number.isFinite(bestRank)?bestRank:null}:{}), history, evaluation, trainedMs, lastResult });
   const recorded = (environment, phase) => ({ ...environment.replay(), run: {
     phase, checkpoint: 'latest', trainingSteps: steps, iteration, recordedAt: new Date().toISOString() } });
   const elapsedTick = () => { const now = Date.now(); trainedMs += now - lastTick; lastTick = now; };
@@ -47,14 +58,14 @@ try {
     while (rollout.length < c.rolloutSteps && steps < c.totalSteps && !command) {
       const decision = policy.predict(observation);
       const transition = env.step(decision.action);
-      rollout.push({ observation, ...decision, reward: transition.reward, done: transition.done,
+      rollout.push({ observation, ...decision, reward: transition.reward, span:transition.span, done: transition.done,
         truncated: transition.truncated, terminalValue: transition.truncated ? policy.predict(transition.observation, true).value : 0 });
       observation = transition.observation; steps++;
       if (transition.done) {
         episodes++; lastResult = transition.result;
-        appendFileSync(path.join(dir, 'episodes.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: 'train', steps, ...lastResult }) + '\n');
-        atomicJson(path.join(dir, 'latest-replay.json'), recorded(env, 'training'));
-        observation = env.reset((policy.rng.next() - 0.5) * 0.8);
+        appendFileSync(path.join(dir, 'episodes.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: practice?'corner-practice':'train', steps, ...lastResult }) + '\n');
+        if(!practice) atomicJson(path.join(dir, 'latest-replay.json'), recorded(env, 'training'));
+        observation = nextEpisode();
       }
       if (Date.now() - lastEmit > 800) await emit();
       else if (steps % 16 === 0) await yieldLoop();
@@ -69,6 +80,7 @@ try {
     if (!command && (iteration % c.evaluationEvery === 0 || steps >= c.totalSteps)) {
       const results = [], evalEnv = await createRecordedEnvironment(c);
       let fastestReplay = null;
+      const rank = result => c.trainingMode===FRESH_NITRO_MODE ? nitroRank(result) : -result.timeMs;
       await emit('evaluating', `正在整场评估：共 ${c.evaluationEpisodes} 局`);
       for (let n = 0; n < c.evaluationEpisodes && !command; n++) {
         let obs = evalEnv.reset(c.evaluationEpisodes === 1 ? 0 : (n / (c.evaluationEpisodes - 1) - 0.5) * 0.8);
@@ -83,15 +95,17 @@ try {
         if (command) break;
         const result = evalEnv.result(); results.push(result);
         const evaluationReplay = recorded(evalEnv, 'evaluation');
-        if (result.completed && (!fastestReplay || result.timeMs < fastestReplay.result.timeMs)) fastestReplay = evaluationReplay;
+        if (result.completed && (!fastestReplay || rank(result)>rank(fastestReplay.result))) fastestReplay = evaluationReplay;
         atomicJson(path.join(dir, 'latest-replay.json'), evaluationReplay);
         appendFileSync(path.join(dir, 'episodes.jsonl'), JSON.stringify({ at: new Date().toISOString(), kind: 'evaluation', steps, index: n, ...result }) + '\n');
       }
       // Interrupted evaluation never updates the leaderboard from a partial batch.
       if (!command && results.length === c.evaluationEpisodes) {
         evaluation = { ...summarizeEvaluation(results), atSteps: steps, episodes: results, startOffsets: '固定 -0.4m 至 +0.4m；确定性策略' };
-        if (fastestReplay && (bestMs === null || fastestReplay.result.timeMs < bestMs)) {
+        if (fastestReplay && (bestMs === null || (c.trainingMode===FRESH_NITRO_MODE
+            ? rank(fastestReplay.result)>bestRank : fastestReplay.result.timeMs<bestMs))) {
           bestMs = fastestReplay.result.timeMs;
+          bestRank=rank(fastestReplay.result);
           fastestReplay.run.checkpoint = 'best';
           atomicJson(path.join(dir, 'best-replay.json'), fastestReplay); await save('best');
         }

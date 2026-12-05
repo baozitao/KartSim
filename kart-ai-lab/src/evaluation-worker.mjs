@@ -1,7 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import path from 'node:path';
 import { setImmediate as yieldLoop } from 'node:timers/promises';
+import { FRESH_NITRO_MODE } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
+import { FreshPolicy } from './fresh-policy.mjs';
 import { Policy, assertCompatible } from './policy.mjs';
 import { atomicJson, readJson, taskDir } from './storage.mjs';
 
@@ -12,7 +14,7 @@ parentPort.on('message', msg => { if (['pause', 'stop'].includes(msg.type)) comm
 try {
   const checkpoint = readJson(checkpointFile), env = await createRecordedEnvironment(task.config);
   assertCompatible(checkpoint, env.signature);
-  policy = new Policy(task.config, checkpoint.policy);
+  policy = new (task.config.trainingMode===FRESH_NITRO_MODE?FreshPolicy:Policy)(task.config, checkpoint.policy);
   let obs = env.reset(), lastEmit = 0;
   while (!env.done && !command) {
     obs = env.step(policy.predict(obs, true).action).observation;

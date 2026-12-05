@@ -16,6 +16,9 @@ import { isTechniqueMode, validateTechnique } from './techniques.mjs';
 import { BRANCH_EXIT_MODE, validateBranchPolicy } from './branch-exit.mjs';
 import { EXIT_DRIVE_MODE, validateExitWeights } from './exit-control.mjs';
 import { FREE_DRIVE_MODE, validateFreeDrive } from './free-drive.mjs';
+import { FreshPolicy } from './fresh-policy.mjs';
+import { FRESH_NITRO_MODE } from './fresh-nitro.mjs';
+import { createRecordedEnvironment } from './recording.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
@@ -27,9 +30,10 @@ const isSpecialMode = mode => isTechniqueMode(mode) || mode === FREE_DRIVE_MODE 
 
 function validateTrainingConfig(input) {
   const config = validateConfig(input);
-  if (input.trainingMode && !isSpecialMode(input.trainingMode))
+  if (input.trainingMode && !isSpecialMode(input.trainingMode) && input.trainingMode!==FRESH_NITRO_MODE)
     throw new Error('不支持的训练模式');
-  if (isSpecialMode(input.trainingMode)) config.trainingMode = input.trainingMode;
+  if (isSpecialMode(input.trainingMode) || input.trainingMode===FRESH_NITRO_MODE) config.trainingMode = input.trainingMode;
+  if(config.trainingMode===FRESH_NITRO_MODE && config.referenceId) throw new Error('从零训练不使用玩家录像');
   const rate = input.timePenaltyPerSecond;
   if (rate === undefined) return config;
   if (!Number.isFinite(rate) || rate < 0 || rate > 10)
@@ -216,10 +220,10 @@ export async function createLabServer(options = {}) {
         if ([FREE_DRIVE_MODE, EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateFreeDrive(checkpoint.freeDrive?.weights,checkpoint.freeDrive?.cadence);
         if ([EXIT_DRIVE_MODE, BRANCH_EXIT_MODE].includes(config.trainingMode)) validateExitWeights(checkpoint.freeDrive?.exitWeights);
         if (config.trainingMode === BRANCH_EXIT_MODE) validateBranchPolicy(checkpoint.freeDrive?.branchPolicy);
-        const env = await KartEnvironment.create(config);
+        const env = await (config.trainingMode===FRESH_NITRO_MODE?createRecordedEnvironment(config):KartEnvironment.create(config));
         const { assertCompatible, Policy } = await import('./policy.mjs');
         assertCompatible(checkpoint, env.signature);
-        const policy = new Policy(config, checkpoint.policy); policy.dispose();
+        const policy = new (config.trainingMode===FRESH_NITRO_MODE?FreshPolicy:Policy)(config, checkpoint.policy); policy.dispose();
         // External optimizer state is not trusted. Imported weights begin a new local experiment.
         delete checkpoint.policy.optimizer;
         const task = makeTask(config, input.name || '导入模型'); task.status = 'paused'; task.signature = env.signature; task.message = '模型已导入，点击继续训练或新建继承任务';
