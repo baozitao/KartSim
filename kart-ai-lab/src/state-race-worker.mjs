@@ -11,7 +11,7 @@ import { defaultStateRace, validateStateRace, perturbStateRace, wantsInstant, ST
 import { compileDrivingPolicy, createRacePreview } from './state-race-preview.mjs';
 import { createAdaptiveRacePreview } from './adaptive-race-preview.mjs';
 import { createBranchRacePreview } from './branch-race-preview.mjs';
-import { canUpgradeStockSetup } from './technique-environment.mjs';
+import { canUpgradeStockSetup, STOCK_KEYS_ACTION, usesStockKeys } from './technique-environment.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
 const source=readJson(checkpointFile);
@@ -113,7 +113,7 @@ try {
     const previousSetup=source.config.vehicleSetup;
     const previousSignature=previousSetup?{...legacy,vehicleSetup:previousSetup}:
       {...legacy,dimensions:'standard-0.9x1.5x1'};
-    assertCompatible(source,{...previousSignature,action:ACTION_VERSION});
+    assertCompatible(source,{...previousSignature,action:usesStockKeys(previousSetup)?STOCK_KEYS_ACTION:ACTION_VERSION});
   } else assertCompatible(source,env.signature);
   if(preview) {
     planner=await createRacePreview(config);

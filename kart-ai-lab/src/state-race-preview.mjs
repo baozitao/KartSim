@@ -1,4 +1,4 @@
-import { createTechniqueEnvironment, HOLD_DRIFT_CENTERED, STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
+import { createTechniqueEnvironment, HOLD_DRIFT_CENTERED, usesStockKeys } from './technique-environment.mjs';
 import { guideAction } from './simulator.mjs';
 import { wantsInstant } from './state-race-policy.mjs';
 
@@ -66,6 +66,7 @@ const steerWithThrottle=action=>action===1||action===2?action:0;
 
 export async function createRacePreview(config) {
   const forecast=await createTechniqueEnvironment(config);
+  const stockKeys=usesStockKeys(config.vehicleSetup);
   forecast.record=()=>{};
   forecast.recordPose=()=>{};
   let overflow=0, earned=0;
@@ -98,9 +99,9 @@ export async function createRacePreview(config) {
     const options=corner
       ? [[base,4],[0,4],[1,4],[2,4],[3,8],[4,8],[3,16],[4,16],[1,8],[2,8]]
       : [[base,4],[0,4],[3,8],[4,8]];
-    if(config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&env.previousInput.rawDriftHeld)
+    if(stockKeys&&env.previousInput.rawDriftHeld)
       options.push([HOLD_DRIFT_CENTERED,3],[HOLD_DRIFT_CENTERED,6]);
-    const sustained=config.vehicleSetup===STOCK_BLACK_KNIGHT_SETUP&&preview.sustainedDrift;
+    const sustained=stockKeys&&preview.sustainedDrift;
     const realizeFuel=Boolean(preview.fuelForecast);
     if(realizeFuel&&sustained&&runtime.driftGaugeWindow&&runtime.activeDrift) {
       const space=Math.max(0,Math.max(1,env.vehicle.tuning.driftMaxGauge)-runtime.committedGauge);

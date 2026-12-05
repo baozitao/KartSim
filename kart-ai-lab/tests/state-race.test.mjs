@@ -147,6 +147,24 @@ test('stock start boost follows the forward press at GO and is recorded', async 
   assert.equal(env.replay().controls.commands.some(command=>command.kind==='start-race-booster'),false);
 });
 
+test('native-grid stock races settle on the road before the timed first input', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const {NATIVE_GRID_STOCK_SETUP}=await import('../src/technique-environment.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:NATIVE_GRID_STOCK_SETUP};
+  const env=await createRecordedEnvironment(config);
+  const observation=env.reset(0);
+  const position={...env.vehicle.body.position};
+  assert.equal(env.now,10480);
+  assert.equal(env.elapsed,0);
+  assert.equal(env.vehicle.runtime.raceMotionLocked,false);
+  assert.ok(Math.abs(position.y-env.track.data.start.position.y)<.01);
+  for(let i=0;i<10;i++) env.step(0,false,12,true);
+  assert.equal(env.vehicle.runtime.animationSlot,2);
+  assert.deepEqual(env.reset(0),observation);
+  assert.deepEqual(env.vehicle.body.position,position);
+});
+
 test('adaptive driving compares profiles in copies of the current race', async () => {
   const {createAdaptiveRacePreview}=await import('../src/adaptive-race-preview.mjs');
   const {createRecordedEnvironment}=await import('../src/recording.mjs');

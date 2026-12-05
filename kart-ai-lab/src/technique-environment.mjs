@@ -1,10 +1,13 @@
 import { ACTIONS, KartEnvironment } from './simulator.mjs';
 import { installStockKartTransform } from './stock-kart-transform.mjs';
 import { createStockKartInput } from './stock-kart-input.mjs';
+import { installNativeStockStart } from './native-stock-start.mjs';
 
 export const STOCK_BLACK_KNIGHT_SETUP = 'cn-stock-v3';
-const stockSetups = ['cn-stock-v1', 'cn-stock-v2', STOCK_BLACK_KNIGHT_SETUP];
+export const NATIVE_GRID_STOCK_SETUP = 'cn-stock-v4';
+const stockSetups = ['cn-stock-v1', 'cn-stock-v2', STOCK_BLACK_KNIGHT_SETUP, NATIVE_GRID_STOCK_SETUP];
 export const isStockBlackKnightSetup = value => stockSetups.includes(value);
+export const usesStockKeys = value => value === STOCK_BLACK_KNIGHT_SETUP || value === NATIVE_GRID_STOCK_SETUP;
 export const canUpgradeStockSetup = (from, to) => isStockBlackKnightSetup(to) &&
   (from === undefined || isStockBlackKnightSetup(from) && stockSetups.indexOf(from) < stockSetups.indexOf(to));
 
@@ -24,7 +27,7 @@ export const HOLD_DRIFT_CENTERED = STOCK_KEY_ACTIONS.length - 1;
 
 export async function createTechniqueEnvironment(config) {
   const env = await KartEnvironment.create(config);
-  const nativeKeys = config.vehicleSetup === STOCK_BLACK_KNIGHT_SETUP;
+  const nativeKeys = usesStockKeys(config.vehicleSetup);
   const applyInput = nativeKeys ? await createStockKartInput() : null;
   if (isStockBlackKnightSetup(config.vehicleSetup)) {
     if (config.vehicleId !== 1574) throw new Error('原厂物理配置只支持黑骑士迅');
@@ -37,6 +40,7 @@ export async function createTechniqueEnvironment(config) {
     vehicle.tuning.wheelPosition = Math.fround(.8);
     env.signature = {...env.signature, vehicleSetup: config.vehicleSetup,
       dimensions: `stock-${spec.footprintExtent0}x${spec.footprintExtent1}x1`};
+    if (config.vehicleSetup === NATIVE_GRID_STOCK_SETUP) await installNativeStockStart(env);
     if (config.vehicleSetup !== 'cn-stock-v1') installStockKartTransform(env);
     if (nativeKeys) env.signature.action = STOCK_KEYS_ACTION;
     env.reset();
