@@ -6,10 +6,18 @@ export class DriftTelemetry {
   spraysAfterCharge = 0;
   recent = null;
   wasCharging = false;
+  elapsed = 0;
+  boostedDriftMs = 0;
+  boostedDriftCharge = 0;
 
   attempt() { this.attempted++; }
 
-  frame(timeMs, collisions, amount, highSpeed) {
+  frame(timeMs, collisions, amount, highSpeed, boosted = false, driftVisible = false) {
+    if (boosted) {
+      if (driftVisible) this.boostedDriftMs += timeMs - this.elapsed;
+      this.boostedDriftCharge += amount;
+    }
+    this.elapsed = timeMs;
     const charging = highSpeed && amount > 0;
     if (charging) {
       if (!this.wasCharging) this.chargedDrifts++;
@@ -27,6 +35,8 @@ export class DriftTelemetry {
 
   summary() {
     return { driftAttempts:this.attempted, chargedDrifts:this.chargedDrifts,
-      measuredDriftCharge:this.gain, measuredDriftSprays:this.spraysAfterCharge };
+      measuredDriftCharge:this.gain, measuredDriftSprays:this.spraysAfterCharge,
+      boostedDriftMs:this.boostedDriftMs, driftBoostCoverage:this.elapsed ? this.boostedDriftMs/this.elapsed : 0,
+      measuredBoostedDriftCharge:this.boostedDriftCharge };
   }
 }

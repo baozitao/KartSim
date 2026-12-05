@@ -245,6 +245,7 @@ function renderReplayDetails() {
   if (techniques) $('technique-result').textContent =
     `实测 · 回正快拉 ${count(techniques.fastPull)} · 小喷 ${count(techniques.mini)} · 双喷 ${count(techniques.double)} · 连喷 ${count(techniques.chain)} · 集气后喷氮 ${count(techniques.measuredDriftSprays ?? techniques.cycles)}` +
     (Number.isFinite(techniques.nitroCoverage) ? ` · 氮气覆盖 ${(techniques.nitroCoverage * 100).toFixed(1)}% · 最长断氮 ${(techniques.longestNitroGapMs / 1000).toFixed(2)} 秒` : '') +
+    (Number.isFinite(techniques.driftBoostCoverage) ? ` · 带氮漂移 ${(techniques.driftBoostCoverage * 100).toFixed(1)}%` : '') +
     (Number.isFinite(techniques.driftAttempts) ? ` · 实际漂移起手 ${count(techniques.driftAttempts)} · 高速集气段 ${count(techniques.chargedDrifts)}` : '');
   const available = !!trace?.complete && !!trace.samples.length && !liveMode;
   $('actions-json').disabled = !available; $('actions-csv').disabled = !available;

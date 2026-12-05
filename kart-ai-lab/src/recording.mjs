@@ -72,10 +72,12 @@ export async function createRecordedEnvironment(config) {
         sprayCount=r.resultBoosterCount;
       }
       const high=frameCharge>0&&vehicle.displaySpeedKmh()>=150;
-      drift.frame(env.elapsed,r.resultCrashCount,frameCharge,high);
+      const boosted=boostedPhysics(r.physicsState);
+      const driftVisible=Boolean(env.poses.at(-1)?.[8]&128);
+      drift.frame(env.elapsed,r.resultCrashCount,frameCharge,high,boosted,driftVisible);
       if(high) stepCharge+=frameCharge;
       frameCharge=0;
-      nitro.frame(env.elapsed,boostedPhysics(r.physicsState));
+      nitro.frame(env.elapsed,boosted);
     };
     const result=env.result.bind(env);
     env.result=()=>({...result(),...nitro.summary(),...drift.summary(),nitro:vehicle.runtime.resultBoosterCount,
