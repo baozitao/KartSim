@@ -26,7 +26,10 @@ const started=Date.now(), pending=task.pendingEvaluation;
 const strategyRevision=1;
 const archiveFile=path.join(dir,'strategy-archive.json');
 const savedArchive=readJson(archiveFile,null);
-const archive=new Map(savedArchive?.revision===strategyRevision?savedArchive.entries:[]);
+const archive=new Map();
+if(savedArchive?.revision===strategyRevision) {
+  for(const [,entry] of savedArchive.entries) archiveRace(archive,entry.policy,entry.result);
+}
 function keepAlternative(candidate,result) {
   if(archiveRace(archive,candidate,result))
     atomicJson(archiveFile,{revision:strategyRevision,entries:[...archive]});
@@ -126,8 +129,8 @@ try {
       save('latest');
     }
     while(steps<config.totalSteps&&!command) {
-      const alternatives=[...archive.values()];
-      const fromArchive=alternatives.length>1&&iteration%3===2;
+      const alternatives=[...archive.values()].filter(entry=>entry.result.timeMs!==bestMs);
+      const fromArchive=alternatives.length>0&&iteration%3===2;
       const parent=fromArchive?alternatives[Math.floor(rng.next()*alternatives.length)].policy:champion;
       const candidate=perturbStateRace(parent,rng,iteration);
       const {result,replay}=await run(candidate,{cap:bestMs===null?Infinity:bestMs+15000,capture:preview});

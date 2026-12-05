@@ -86,3 +86,12 @@ test('stock transform mode reaches the release transformed slot and restores it 
   assert.deepEqual(forecast.step(3,8).observation,live.step(3,false,8).observation);
   assert.equal(forecast.vehicle.runtime.animationSlot,live.vehicle.runtime.animationSlot);
 });
+
+test('the archive retains distinguishable pace and fuel results around the stock baseline', () => {
+  const archive=new Map();
+  const stock={completed:true,timeMs:117728,highSpeedMs:21088,nitro:18,collisions:5};
+  const steadier={...stock,timeMs:117584,highSpeedMs:24080,nitro:21,collisions:8};
+  assert.equal(archiveRace(archive,{id:'cleaner'},stock),true);
+  assert.equal(archiveRace(archive,{id:'faster-boosting'},steadier),true);
+  assert.equal(archive.size,2);
+});
