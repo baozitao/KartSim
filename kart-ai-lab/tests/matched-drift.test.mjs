@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NitroProvenance, delayedCredit } from '../src/matched-drift.mjs';
+import { NitroProvenance, delayedCredit, matchedScenarios } from '../src/matched-drift.mjs';
 
 test('spending starter stock does not receive drift credit; credit follows the queued bottle',()=>{
   const trace=new NitroProvenance();
@@ -16,4 +16,13 @@ test('delayed credit requires the drift bottle to be used and an actual progress
   assert.equal(delayedCredit(grip,{distance:207,collisions:0,driftBottlesUsed:0}),0);
   assert.equal(delayedCredit(grip,{distance:207,collisions:1,driftBottlesUsed:1}),0);
   assert.equal(delayedCredit(grip,{distance:198,collisions:0,driftBottlesUsed:1}),0);
+});
+
+test('seed repeats the whole training plan and a different seed changes both approach and sampling',()=>{
+  const first=matchedScenarios(36), second=matchedScenarios(73);
+  assert.deepEqual(first,matchedScenarios(36));
+  assert.notDeepEqual(first,second);
+  assert.ok(first.some(scenario=>scenario.speedScale<1));
+  assert.ok(first.some(scenario=>scenario.speedScale>1));
+  assert.notDeepEqual(first.map(s=>s.offset),second.map(s=>s.offset));
 });

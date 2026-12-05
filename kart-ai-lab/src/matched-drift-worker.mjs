@@ -6,7 +6,7 @@ import { createRecordedEnvironment } from './recording.mjs';
 import { FreshPolicy } from './fresh-policy.mjs';
 import { assertCompatible, summarizeEvaluation } from './policy.mjs';
 import { atomicJson, readJson, taskDir } from './storage.mjs';
-import { delayedCredit, driftFeatures } from './matched-drift.mjs';
+import { delayedCredit, driftFeatures, matchedScenarios } from './matched-drift.mjs';
 
 const {task,checkpointFile}=workerData, config=task.config, dir=taskDir(task.id);
 const checkpoint=readJson(checkpointFile);
@@ -16,35 +16,49 @@ let episodes=progress.episodes??0, iteration=progress.iteration??0, bestMs=progr
 let evaluation=progress.evaluation??null, baseline=progress.baseline??null, command, policy, env;
 let history=progress.history??[];
 const before=Date.now(), offset=0;
-const trainingOffsets=[0,-.27,.31];
+const trainingScenarios=matchedScenarios(config.seed);
 const verificationOffsets=[0,-.4,.4];
 parentPort.on('message',({type})=>{if(type==='pause'||type==='stop')command=type;});
 const stats=()=>({steps,comparisons,credits,episodes,iteration,bestMs,evaluation,baseline,history,
-  trainedMs:(progress.trainedMs??0)+(task.pendingEvaluation?0:Date.now()-before)});
+  trainingScenarios,trainedMs:(progress.trainedMs??0)+(task.pendingEvaluation?0:Date.now()-before)});
 const emit=(status,message)=>parentPort.postMessage({type:'progress',patch:{...stats(),status,message,signature:env.signature}});
 
 const gripEquivalent=action=>({3:1,4:2,12:14,13:15,16:6,17:7,18:1,19:2,20:1,21:2})[action]??action;
 const rank=result=>result.completed
   ? -result.timeMs/1000-.55*result.collisions+27*result.nitroCoverage+.7*result.driftBottlesUsed
   : -500+result.progress;
-async function race(start,capture=false,trace=null) {
-  let obs=env.reset(start);
+function changeApproachSpeed(scale) {
+  const velocity=env.vehicle.body.linearVelocity;
+  velocity.x*=scale;
+  velocity.z*=scale;
+}
+
+async function race(start,capture=false,trace=null,scenario=null) {
+  let obs=env.reset(start), adjusted=false;
   while(!env.done&&!command) {
+    let speedScale=1;
+    if(scenario&&!adjusted&&scenario.speedScale!==1&&obs[0]>.45&&
+        Math.abs(obs[12]-obs[8])>.10&&env.courseProgress()>=scenario.changeAfter) {
+      speedScale=scenario.speedScale;
+      changeApproachSpeed(speedScale);
+      obs=env.observe();
+      adjusted=true;
+    }
     const action=policy.predict(obs,true).action;
-    if(trace) trace.push({obs,action,timeMs:env.elapsed});
+    if(trace) trace.push({obs,action,timeMs:env.elapsed,speedScale});
     obs=env.step(action).observation;
     if(env.steps%64===0) await yieldLoop();
   }
   return {result:env.result(),replay:capture?env.replay():null};
 }
 
-function candidateFrames(trace) {
+function candidateFrames(trace,scenario) {
   const chosen=[];
   let last=-10000;
-  for(let i=1;i<trace.length;i++) {
+  for(let i=1+scenario.stagger;i<trace.length;i+=2+scenario.stagger) {
     const {obs,timeMs}=trace[i];
     const bend=Math.abs(Math.atan2(obs[12],obs[13])-Math.atan2(obs[8],obs[9]));
-    if(timeMs-last<2200||timeMs<2500||obs[0]<.42||bend<.12||obs[30]||obs[31]) continue;
+    if(timeMs-last<2200||timeMs<2500||obs[0]<.42||bend<scenario.bendThreshold||obs[30]||obs[31]) continue;
     last=timeMs; chosen.push(i);
   }
   if(chosen.length<=30) return chosen;
@@ -55,7 +69,13 @@ async function alternative(start,trace,index,first) {
   let obs=env.reset(start);
   const observe=env.observe;
   env.observe=()=>obs;
-  try {for(let i=0;i<index;i++) env.step(trace[i].action);}
+  try {
+    for(let i=0;i<index;i++) {
+      if(trace[i].speedScale!==1) changeApproachSpeed(trace[i].speedScale);
+      env.step(trace[i].action);
+    }
+    if(trace[index].speedScale!==1) changeApproachSpeed(trace[index].speedScale);
+  }
   finally {env.observe=observe;}
   obs=env.observe();
   const source=trace[index];
@@ -74,11 +94,11 @@ async function alternative(start,trace,index,first) {
     driftBottlesUsed:result.driftBottlesUsed-reference.driftBottlesUsed,failed:env.done&&!result.completed};
 }
 
-async function examples(start) {
-  const trace=[];
-  await race(start,false,trace);
+async function examples(scenario) {
+  const start=scenario.offset, trace=[];
+  await race(start,false,trace,scenario);
   const matches=[];
-  for(const index of candidateFrames(trace)) {
+  for(const index of candidateFrames(trace,scenario)) {
     if(command||steps>=config.totalSteps) break;
     let grip=null;
     for(const action of [0,1,2]) {
@@ -102,7 +122,7 @@ async function examples(start) {
       }
     }
     appendFileSync(path.join(dir,'matched-drift-trials.jsonl'),JSON.stringify({
-      offset:start,atMs:trace[index].timeMs,grip,drift:winningTrial,action:winner?.action,credit:winner?.credit??0})+'\n');
+      offset:start,scenario,atMs:trace[index].timeMs,grip,drift:winningTrial,action:winner?.action,credit:winner?.credit??0})+'\n');
     if(winner) matches.push(winner);
     emit('running',`同状态对照 ${comparisons} 次 · 确实喷氮并追回时间 ${credits} 次`);
   }
@@ -145,8 +165,8 @@ try {
   else {
     await evaluate(!bestMs);
     let bestScore=rank(evaluation?.comparable??{completed:false,progress:0});
-    for(;iteration<trainingOffsets.length&&steps<config.totalSteps&&!command;) {
-      const candidates=await examples(trainingOffsets[iteration]);
+    for(;iteration<trainingScenarios.length&&steps<config.totalSteps&&!command;) {
+      const candidates=await examples(trainingScenarios[iteration]);
       for(const {features,action,hold} of candidates.slice(0,16)) {
         const original=policy.matchedDrift;
         if(original.length>=96||command) break;
