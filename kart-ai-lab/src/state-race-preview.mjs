@@ -107,7 +107,7 @@ export async function createRacePreview(config) {
     }
     if(canMini) options.push([-1,2]);
 
-    const snapshot=snapshotDrivingState(env);
+    let snapshot;
     const start=env.elapsed, startProgress=env.courseProgress(), crashes=runtime.resultCrashCount;
     const drive=(obs,action,frames)=>{
       if(wantsInstant(settings,obs,forecast.vehicle))
@@ -120,27 +120,35 @@ export async function createRacePreview(config) {
     };
     let chosen=options[0], best=-Infinity;
     const tried=new Set();
+    const cache=run.forecastCache;
     for(const option of options) {
       const key=option[0]*64+option[1];
       if(tried.has(key)) continue;
       tried.add(key);
-      overflow=0;
-      earned=env.nitroProvenance?.pendingEarnedGauge??0;
-      restoreDrivingState(forecast,snapshot);
-      const [action,frames]=option;
-      let obs=action<0?burst(observation):drive(observation,action,frames);
-      while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
-        const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
-        if(preview.mini&&(action===3||action===4||action===16||action===17)&&left>=2&&miniReady(forecast)) obs=burst(obs);
-        else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
+      const cacheKey=cache?`${run.forecastPath}:${preview.horizon}:${Number(preview.mini)}:${key}`:'';
+      let outcome=cache?.leaves.get(cacheKey);
+      if(!outcome) {
+        overflow=0;
+        earned=env.nitroProvenance?.pendingEarnedGauge??0;
+        snapshot??=snapshotDrivingState(env);
+        restoreDrivingState(forecast,snapshot);
+        const [action,frames]=option;
+        let obs=action<0?burst(observation):drive(observation,action,frames);
+        while(!forecast.done&&forecast.elapsed-start<preview.horizon) {
+          const left=Math.round((preview.horizon-forecast.elapsed+start)/16);
+          if(preview.mini&&(action===3||action===4||action===16||action===17)&&left>=2&&miniReady(forecast)) obs=burst(obs);
+          else obs=drive(obs,predict(obs),Math.min(preview.mini?16:12,left));
+        }
+        const vehicle=forecast.vehicle;
+        const boosting=[3,4,10].includes(vehicle.runtime.physicsState);
+        const chargeInUse=boosting ? vehicle.state.boostTime*1000/vehicle.tuning.normalBoosterTime : 0;
+        outcome={advance:forecast.courseProgress()-startProgress,speed:vehicle.displaySpeedKmh(),
+          stock:vehicle.state.nitro+vehicle.mainGaugeRatio(), chargeInUse, overflow:overflow/Math.max(1,vehicle.tuning.driftMaxGauge),
+          walls:vehicle.runtime.resultCrashCount-crashes,failed:forecast.done&&forecast.reason!=='finished'};
+        cache?.leaves.set(cacheKey,outcome);
       }
-      const vehicle=forecast.vehicle;
-      const boosting=[3,4,10].includes(vehicle.runtime.physicsState);
-      const chargeInUse=boosting ? vehicle.state.boostTime*1000/vehicle.tuning.normalBoosterTime : 0;
-      const stock=vehicle.state.nitro+vehicle.mainGaugeRatio()+preview.remaining*chargeInUse;
-      const score=forecast.courseProgress()-startProgress+vehicle.displaySpeedKmh()*.22+
-        preview.fuel*stock-preview.overflow*overflow/Math.max(1,vehicle.tuning.driftMaxGauge)-preview.wall*(vehicle.runtime.resultCrashCount-crashes)-
-        (forecast.done&&forecast.reason!=='finished'?500:0);
+      const score=outcome.advance+outcome.speed*.22+preview.fuel*(outcome.stock+preview.remaining*outcome.chargeInUse)
+        -preview.overflow*outcome.overflow-preview.wall*outcome.walls-(outcome.failed?500:0);
       if(score>best+1e-7) { best=score; chosen=option; }
     }
     run.nextPreview=env.elapsed+preview.cooldown+(corner?0:160);

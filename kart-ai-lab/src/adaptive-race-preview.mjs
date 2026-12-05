@@ -25,6 +25,8 @@ export async function createAdaptiveRacePreview(config, plan) {
     const startCollisions = env.vehicle.runtime.resultCrashCount;
     const destination = Math.min(env.track.length * config.laps + 15, position + 310);
     const deadline = start + 8200;
+    // Profiles starting from the same snapshot share deterministic input prefixes.
+    const forecastCache = { branches: new Map(), leaves: new Map() };
     let best = preview;
     let bestCost = Infinity;
 
@@ -32,12 +34,15 @@ export async function createAdaptiveRacePreview(config, plan) {
       const style = { ...preview, ...changes };
       restoreDrivingState(simulated, snapshot);
       Object.assign(simulated.nitroProvenance, structuredClone(provenance));
-      const branch = { ...run };
+      const branch = { ...run, forecastCache, forecastPath: 0 };
       let obs = observation;
 
       while (!simulated.done && simulated.courseProgress() < destination && simulated.elapsed < deadline) {
         const [action, frames] = plan(simulated, obs, predict(obs), predict, settings, style, branch);
         const instant = wantsInstant(settings, obs, simulated.vehicle);
+        const pathKey = `${branch.forecastPath}:${action}:${frames}:${Number(instant)}`;
+        if (!forecastCache.branches.has(pathKey)) forecastCache.branches.set(pathKey, forecastCache.branches.size + 1);
+        branch.forecastPath = forecastCache.branches.get(pathKey);
         obs = simulated.step(action, instant, frames, style.startBooster).observation;
         simulated.discardRecording();
       }

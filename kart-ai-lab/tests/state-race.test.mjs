@@ -173,3 +173,25 @@ test('adaptive driving compares profiles in copies of the current race', async (
   assert.equal(await select(env,observation,()=>0,defaultStateRace,preview,run,()=>false),chosen);
   assert.equal(visited.size,0);
 });
+
+test('adaptive profiles reuse the same physical predictions with different scoring', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {createRacePreview}=await import('../src/state-race-preview.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v3'};
+  const env=await createRecordedEnvironment(config);
+  for(let i=0;i<32;i++) env.step(0,false,4,i===0);
+  const obs=env.observe();
+  const predict=()=>0;
+  const plan=await createRacePreview(config);
+  const forecastCache={leaves:new Map()};
+  plan(env,obs,0,predict,defaultStateRace,defaultPreview,{nextPreview:0,forecastCache,forecastPath:0});
+  const entries=forecastCache.leaves.size;
+  assert.ok(entries>0);
+
+  const alternative={...defaultPreview,fuel:8,wall:55};
+  const original=plan(env,obs,0,predict,defaultStateRace,alternative,{nextPreview:0});
+  const cached=plan(env,obs,0,predict,defaultStateRace,alternative,{nextPreview:0,forecastCache,forecastPath:0});
+  assert.deepEqual(cached,original);
+  assert.equal(forecastCache.leaves.size,entries);
+});
