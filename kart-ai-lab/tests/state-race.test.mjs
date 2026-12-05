@@ -52,3 +52,22 @@ test('strategy search keeps a second driving style without replacing the global 
   assert.equal(archiveRace(archive,{id:'unfinished'},{...timeLeader,completed:false}),false);
   assert.deepEqual([...archive.values()].map(item=>item.policy.id),['leader','different']);
 });
+
+test('stock 1574 geometry and local visual physics agree in the race and the forecast', async () => {
+  const {createRecordedEnvironment}=await import('../src/recording.mjs');
+  const {createTechniqueEnvironment}=await import('../src/technique-environment.mjs');
+  const {DEFAULT_CONFIG}=await import('../src/config.mjs');
+  const config={...DEFAULT_CONFIG,vehicleId:1574,trainingMode:'state-race-preview-v1',vehicleSetup:'cn-stock-v1'};
+  const live=await createRecordedEnvironment(config), forecast=await createTechniqueEnvironment(config);
+  for(const env of [live,forecast]) {
+    const {vehicle}=env;
+    assert.equal(vehicle.collisionShape.rawHalfWidth,Math.fround(.7339));
+    assert.equal(vehicle.collisionShape.rawHalfLength,Math.fround(1.1108));
+    assert.equal(vehicle.tuning.autoChargeLowSpeed,120);
+    assert.equal(vehicle.tuning.wheelPosition,Math.fround(.8));
+    assert.equal(env.signature.vehicleSetup,'cn-stock-v1');
+  }
+  const legacy=await createTechniqueEnvironment({...config,vehicleSetup:undefined});
+  assert.equal(legacy.vehicle.collisionShape.rawHalfWidth,.9);
+  assert.equal(legacy.signature.vehicleSetup,undefined);
+});

@@ -21,6 +21,7 @@ import { MATCHED_DRIFT_MODE } from './matched-drift.mjs';
 import { FRESH_NITRO_MODE, CONTINUOUS_NITRO_MODE, usesFreshPolicy } from './fresh-nitro.mjs';
 import { createRecordedEnvironment } from './recording.mjs';
 import { isStateRaceMode, STATE_PREVIEW_MODE, validateStateRace, validatePreview } from './state-race-policy.mjs';
+import { STOCK_BLACK_KNIGHT_SETUP } from './technique-environment.mjs';
 import { NITRO_MODE } from './nitro-cycle.mjs';
 import { controlDocument, controlsCsv } from '../public/controls.js';
 
@@ -36,6 +37,12 @@ function validateTrainingConfig(input) {
   if (input.trainingMode && !isSpecialMode(input.trainingMode) && !isFreshMode(input.trainingMode) && !isStateRaceMode(input.trainingMode))
     throw new Error('不支持的训练模式');
   if (isSpecialMode(input.trainingMode) || isFreshMode(input.trainingMode) || isStateRaceMode(input.trainingMode)) config.trainingMode = input.trainingMode;
+  if (input.vehicleSetup !== undefined) {
+    if (input.vehicleSetup !== STOCK_BLACK_KNIGHT_SETUP || config.vehicleId !== 1574 ||
+        config.trainingMode !== STATE_PREVIEW_MODE)
+      throw new Error('原厂物理配置只支持黑骑士迅的物理预演模式');
+    config.vehicleSetup = input.vehicleSetup;
+  }
   if(config.trainingMode===STATE_PREVIEW_MODE&&config.referenceId) throw new Error('物理预演使用实时赛道状态，请清除参考录像');
   if(isFreshMode(config.trainingMode) && config.referenceId) throw new Error('从零训练不使用玩家录像');
   const rate = input.timePenaltyPerSecond;
@@ -214,6 +221,8 @@ export async function createLabServer(options = {}) {
               !(isStateRaceMode(config.trainingMode)&&(!source.config.trainingMode||isTechniqueMode(source.config.trainingMode)||isStateRaceMode(source.config.trainingMode))))
             throw new Error('所选起始模型与训练模式不匹配');
           for (const key of ['trackId', 'vehicleId', 'laps', 'referenceId', 'referencePlayer']) if (source.config[key] !== config[key]) throw new Error(`继承任务必须保持 ${key} 一致`);
+          if (source.config.vehicleSetup && source.config.vehicleSetup !== config.vehicleSetup)
+            throw new Error('继承原厂参数模型时需使用相同车辆配置');
           if(isStateRaceMode(config.trainingMode)) config.guidance=source.technique?.baseGuidance??source.config.guidance;
           parent.parentId = source.id; parent.parentCheckpoint = input.parentCheckpoint === 'best' ? 'best' : 'latest';
           if (!existsSync(path.join(taskDir(source.id), `${parent.parentCheckpoint}.json`))) throw new Error('来源任务尚未保存这个检查点');

@@ -1,5 +1,7 @@
 import { ACTIONS, KartEnvironment } from './simulator.mjs';
 
+export const STOCK_BLACK_KNIGHT_SETUP = 'cn-stock-v1';
+
 export const TECHNIQUE_ACTIONS = Object.freeze([...ACTIONS,
   { name: '左漂移（松油门）', steer: -1, drift: true },
   { name: '右漂移（松油门）', steer: 1, drift: true },
@@ -11,6 +13,19 @@ export const TECHNIQUE_ACTIONS = Object.freeze([...ACTIONS,
 
 export async function createTechniqueEnvironment(config) {
   const env = await KartEnvironment.create(config);
+  if (config.vehicleSetup === STOCK_BLACK_KNIGHT_SETUP) {
+    if (config.vehicleId !== 1574) throw new Error('原厂物理配置只支持黑骑士迅');
+    const {spec} = env.r.bundledVehicleSpecCatalog().lookup(config.vehicleId, 7);
+    const {vehicle} = env;
+    vehicle.collisionShape.rawHalfWidth = spec.footprintExtent0;
+    vehicle.collisionShape.rawHalfLength = spec.footprintExtent1;
+    // Chinese param@cn.xml sets 120 and uses the client's default wheel position.
+    vehicle.tuning.autoChargeLowSpeed = 120;
+    vehicle.tuning.wheelPosition = Math.fround(.8);
+    env.signature = {...env.signature, vehicleSetup: STOCK_BLACK_KNIGHT_SETUP,
+      dimensions: `stock-${spec.footprintExtent0}x${spec.footprintExtent1}x1`};
+    env.reset();
+  }
   const originalStep = env.step.bind(env);
 
   // Keep the original 64 ms action path and use the same coordinator for finer inputs.

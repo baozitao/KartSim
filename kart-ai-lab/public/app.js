@@ -72,6 +72,7 @@ function renderTrack() {
 }
 function renderParents() {
   const old = $('parent').value, mode = $('training-mode').value;
+  const stock = mode === 'state-race-preview-v1' && Number($('vehicle').value) === 1574;
   const continuous = mode === 'nitro-ppo-continuous-v1', stateRace = mode.startsWith('state-race-');
   const fresh = mode === 'nitro-ppo-v1' || continuous, matched = mode === 'nitro-ppo-paired-v1';
   const nitro = mode === 'nitro-cycle-v1', free = mode === 'free-drive-v1', exit = mode === 'free-drive-exit-v1', branch = mode === 'free-drive-branch-v1';
@@ -80,13 +81,14 @@ function renderParents() {
   $('reward-mode').title = continuous ? '按实际赛道推进和经过的时间计分' : matched ? '同一入弯状态比较普通转向和漂移的后续进度' : fresh ? '对实际漂移集气和有效加速给分' : branch ? '比较相同出弯状态下的局部试走，完赛时要求氮气覆盖率不低于 30%' : exit ? '逐步选择松漂、回正和喷氮，按用时、碰撞和覆盖评分' : free ? '逐步自主选择，按整场表现评分' : nitro ? '氮气循环使用整场完赛时间、覆盖率、最长断氮和有效衔接评分' : mode ? '技巧专项使用出弯用时、碰撞及实际触发评分' : '';
   $('guidance').title = mode && !fresh ? '技巧专项沿用起始模型的基础驾驶' : '';
   $('training-form-note').textContent = stateRace ? '从实时车况决定油门、漂移、喷氮和 EX；按整圈实跑计时筛选策略' : continuous ? '连续驾驶并更新网络；同一发车点，以完赛时间选最佳模型' : matched ? '真实消耗漂移产生的氮气且追回时间才给起手动作记分' : fresh ? '随机初始化，学习漂移、集气和实际加速' : branch ? '从相同出弯状态分支试走，最后复测两圈' : free || exit ? '同一起点和不同入弯速度、氮气库存分别复测两圈' : nitro ? '复测两圈，统计氮气覆盖率和最长断氮' : mode ? '技巧专项按出弯用时、碰撞和实际触发评分' : 'PPO 训练无需 API Key';
+  if (stock) $('training-form-note').textContent='使用原厂黑骑士迅的车身和轮位，按标准发车两圈用时筛选策略';
   const [referenceId = '', player = '0'] = $('reference').value.split(':');
   const matches = state.tasks.filter(t => ((t.config.trainingMode || '') === mode || (stateRace && (!t.config.trainingMode || ['technique-v1','nitro-cycle-v1','state-race-v1','state-race-preview-v1'].includes(t.config.trainingMode))) || (continuous && ['nitro-ppo-v1','nitro-ppo-paired-v1'].includes(t.config.trainingMode)) || (matched && t.config.trainingMode === 'nitro-ppo-v1') || (nitro && t.config.trainingMode === 'technique-v1') || (free && t.config.trainingMode === 'nitro-cycle-v1') || (exit && t.config.trainingMode === 'free-drive-v1') || (branch && t.config.trainingMode === 'free-drive-exit-v1')) && t.hasModel && (!t.signature || t.signature.sourceHash === state.resources.sourceHash) && t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && (t.config.referenceId || '') === referenceId && (t.config.referencePlayer || 0) === Number(player));
   $('parent').innerHTML = (fresh ? '<option value="">全新随机权重</option>' : mode ? '<option value="">请选择技巧专项模型</option>' : '<option value="">全新模型 · 路线引导</option>') + matches.map(t => `<option value="${t.id}:latest">${escape(t.name)} · 最近模型</option>${t.hasBest ? `<option value="${t.id}:best">${escape(t.name)} · 最佳模型</option>` : ''}`).join('');
   if ([...$('parent').options].some(o => o.value === old)) $('parent').value = old;
 }
 function renderMetrics() {
-  const task = currentTask(), compatible = state.tasks.filter(t => t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && t.signature?.sourceHash === state.resources.sourceHash);
+  const task = currentTask(), compatible = state.tasks.filter(t => t.config.trackId === selectedTrack && t.config.vehicleId === Number($('vehicle').value) && t.config.laps === Number($('laps').value) && t.config.vehicleSetup === task?.config.vehicleSetup && t.signature?.sourceHash === state.resources.sourceHash);
   const times = compatible.map(t => t.bestMs).filter(x => x != null);
   $('metric-best').innerHTML = times.length ? time(Math.min(...times)) : '—<em>尚无完赛记录</em>';
   $('metric-rate').textContent = percentage(task?.evaluation?.completionRate);
@@ -360,11 +362,13 @@ $('train-form').addEventListener('submit', e => {
   busy($('start-button'), async () => {
     const [parentId, parentCheckpoint] = $('parent').value.split(':');
     const trainingMode = $('training-mode').value;
+    const vehicleId = Number($('vehicle').value);
+    const vehicleSetup = trainingMode === 'state-race-preview-v1' && vehicleId === 1574 ? 'cn-stock-v1' : undefined;
     if (trainingMode && !['nitro-ppo-v1','nitro-ppo-continuous-v1'].includes(trainingMode) && !parentId) throw new Error('请选择技巧专项的起始模型');
     const [referenceId = '', referencePlayer = '0'] = $('reference').value.split(':');
     const reward = trainingMode || $('reward-mode').value === 'timed' ? timingReward : {};
     const task = await api('/api/tasks', { name: $('task-name').value, parentId, parentCheckpoint,
-      config: { trackId: selectedTrack, vehicleId: Number($('vehicle').value), laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), trainingMode, ...reward } });
+      config: { trackId: selectedTrack, vehicleId, vehicleSetup, laps: Number($('laps').value), totalSteps: Number($('budget').value), seed: Number($('seed').value), learningRate: Number($('learning-rate').value), evaluationEpisodes: Number($('eval-episodes').value), guidance: Number($('guidance').value), referenceId, referencePlayer: Number(referencePlayer), trainingMode, ...reward } });
     updateTask(task); chooseTask(task.id); liveMode = true; $('live-toggle').textContent = '● 实时中'; toast('训练已加入队列');
   }, '创建任务…');
 });
