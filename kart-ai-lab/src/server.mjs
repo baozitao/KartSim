@@ -58,6 +58,7 @@ function validateTrainingConfig(input) {
 
 export async function createLabServer(options = {}) {
   const auth = createAuth(options);
+  const localRunStatusUrl = auth.online ? '' : (options.localRunStatusUrl ?? process.env.KART_AI_LOCAL_RUN_STATUS_URL);
   const tasks = new Map(), workers = new Map(), live = new Map(), clients = new Set(), loadedUsers = new Set();
   const ownTasks = () => [...tasks.values()].filter(t => t.owner === currentUser());
   const assignOwner = task => Object.defineProperty(task, "owner", { value: currentUser() });
@@ -151,7 +152,8 @@ export async function createLabServer(options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    const frameSource = localRunStatusUrl ? '; frame-src http://127.0.0.1:8792' : '';
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" + frameSource);
     try {
       auth.checkRequest(req);
       const route = new URL(req.url, 'http://localhost').pathname;
@@ -169,7 +171,15 @@ export async function createLabServer(options = {}) {
   async function handleRequest(req, res, user) {
       const url = new URL(req.url, 'http://localhost'), route = url.pathname;
       if (req.method === 'GET' && route === '/api/state') return json(res, { resources, defaults: DEFAULT_CONFIG,
-        tasks: ownTasks().map(publicTask).reverse(), replays: replayList(), settings: publicSettings(), capacity: MAX_WORKERS, online: auth.online, user: { name: user.name } });
+        tasks: ownTasks().map(publicTask).reverse(), replays: replayList(), settings: publicSettings(), capacity: MAX_WORKERS, online: auth.online, user: { name: user.name },
+        ...(localRunStatusUrl ? { localRun: true } : {}) });
+      if (req.method === 'GET' && route === '/api/local-run' && localRunStatusUrl) {
+        try {
+          const upstream = await fetch(localRunStatusUrl, { signal: AbortSignal.timeout(2500), redirect: 'error' });
+          if (upstream.ok) return json(res, await upstream.json());
+        } catch {}
+        return json(res, { error: '暂时无法读取本轮训练' }, 503);
+      }
       if (req.method === 'POST' && route === '/api/replays/import') {
         if (auth.online && replayList().length >= 30) throw Object.assign(new Error('每个账号最多保存 30 份录像'), { status: 429 });
         if (req.headers['content-type'] !== 'application/octet-stream') throw new Error('录像请以二进制文件上传');

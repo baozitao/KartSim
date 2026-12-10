@@ -200,6 +200,53 @@ function showPage(page) {
   for (const key of ['dashboard', 'models', 'guide', 'replays']) $(`${key}-page`).hidden = key !== page;
   document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   if (page === 'dashboard') requestAnimationFrame(drawReplay);
+  else setLocalReplay(false);
+}
+
+const fullRaceTime = ms => ms == null ? '—' : `${Math.floor(ms / 60000)}:${String(Math.floor(ms % 60000 / 1000)).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+function setLocalReplay(open) {
+  const viewer = $('local-run-viewer'), button = $('local-run-play');
+  if (open) {
+    const url = new URL('http://127.0.0.1:8792/');
+    url.search = new URLSearchParams({ embed: '1', id: $('local-run-record').value });
+    viewer.src = url.href;
+  } else if (viewer.hasAttribute('src')) viewer.removeAttribute('src');
+  viewer.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  button.textContent = open ? '收起完整回放' : '播放完整回放';
+}
+
+function startLocalRun() {
+  const panel = $('local-run'), record = $('local-run-record'), play = $('local-run-play');
+  let listedReplays;
+  panel.hidden = false;
+  play.addEventListener('click', () => setLocalReplay($('local-run-viewer').hidden));
+  record.addEventListener('change', () => {
+    if (!$('local-run-viewer').hidden) setLocalReplay(true);
+  });
+  async function refresh() {
+    if (document.hidden || $('dashboard-page').hidden) return;
+    try {
+      const run = await api('/api/local-run');
+      $('local-run-status').textContent = `${run.stage === 'step2' ? '第二阶段 · 圈速训练' : '第一阶段 · 集气训练'}${run.hours == null ? '' : ` · 已训练 ${run.hours.toFixed(2)} 小时`}`;
+      $('local-run-best').textContent = fullRaceTime(run.bestMs);
+      $('local-run-latest').textContent = fullRaceTime(run.latestMs);
+      $('local-run-median').textContent = fullRaceTime(run.medianMs);
+      $('local-run-metrics').hidden = false;
+      const snapshot = JSON.stringify(run.replays);
+      if (snapshot !== listedReplays) {
+        const active = record.value;
+        record.replaceChildren(...run.replays.map(replay => new Option(fullRaceTime(replay.timeMs), replay.id)));
+        if (run.replays.some(replay => replay.id === active)) record.value = active;
+        record.disabled = play.disabled = !run.replays.length;
+        listedReplays = snapshot;
+      }
+    } catch (e) {
+      $('local-run-status').textContent = e.message;
+    }
+  }
+  void refresh();
+  setInterval(refresh, 15000);
 }
 function download(task, kind = 'latest', action = 'model') {
   const a = document.createElement('a'); a.href = `${APP_BASE}/api/tasks/${task.id}/${action}?kind=${kind}&download=1`; a.download = ''; a.click();
@@ -537,6 +584,7 @@ try {
   $('vehicle').innerHTML = state.resources.vehicles.map(v => `<option value="${v.id}">${escape(v.name)}</option>`).join('');
   selectedTask = state.tasks.find(t => t.config.trackId === selectedTrack)?.id || null;
   render(); drawReplay(); setConnection(true);
+  if (state.localRun) startLocalRun();
   if (currentTask()?.hasReplay) loadReplay(currentTask(), 'latest', { autoplay: false, scroll: false }).catch(e => toast(e.message, true));
   const events = new EventSource(apiPath('/api/events'));
   events.onopen = async () => { setConnection(true); try { const fresh = await api('/api/state'); state.tasks = fresh.tasks; state.settings = fresh.settings; state.replays = fresh.replays; render(); } catch {} };

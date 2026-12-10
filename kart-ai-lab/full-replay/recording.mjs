@@ -8,7 +8,7 @@ export function addRecording(race, source, trace, proof, { decodeAction, InputRe
   const ticks = elapsedMs / tickMs;
   const repeat = actionMs / tickMs;
   if (!Number.isSafeInteger(ticks) || !Number.isSafeInteger(repeat) || repeat < 1 || ticks < 1 ||
-      !Array.isArray(actions) || actions.length * actionMs !== elapsedMs || source.outcome !== 'finished' ||
+      !Array.isArray(actions) || actions.length !== Math.ceil(elapsedMs / actionMs) || source.outcome !== 'finished' ||
       race.participants.length !== 1 || race.metadata.track.id !== track || race.metadata.kart.id !== kart ||
       race.standings[0].raceMs !== elapsedMs || trace.finishMs !== elapsedMs ||
       proof.a.elapsedMs !== elapsedMs || proof.a.outcome !== source.outcome || trace.actionsSha256 !== proof.a.sha256 ||
@@ -22,7 +22,8 @@ export function addRecording(race, source, trace, proof, { decodeAction, InputRe
     const action = actions[index];
     const ratio = row[columns.gauge];
     const bottles = row[columns.nitroBottles];
-    if (row[columns.elapsedMs] !== (index + 1) * actionMs || row[columns.action] !== action ||
+    const sampleMs = Math.min((index + 1) * actionMs, elapsedMs);
+    if (row[columns.elapsedMs] !== sampleMs || row[columns.action] !== action ||
         !Number.isFinite(ratio) || ratio < 0 || !Number.isSafeInteger(bottles) || bottles < 0) {
       throw Error(`第 ${index + 1} 个集气采样与动作记录不匹配`);
     }

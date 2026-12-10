@@ -1,0 +1,4 @@
+services:
+  ai-lab:
+    environment:
+      KART_AI_LOCAL_RUN_STATUS_URL: http://host.docker.internal:8792/api/training-status

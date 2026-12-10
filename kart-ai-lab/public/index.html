@@ -23,6 +23,21 @@
     </aside>
     <main>
       <div class="page-heading"><div><div class="eyebrow">TRAIN · EVALUATE · IMPROVE</div><h1>AI 驾驶训练台<span id="version-label" class="version">LOCAL / 01</span></h1><p>让每一次试跑，都成为下一次进步。</p></div><div class="simulation-note"><span>◈</span><div>网页版模拟成绩<small id="storage-label">独立训练环境 · 本地模型存储</small></div></div></div>
+      <section class="panel local-run-panel" id="local-run" hidden>
+        <div class="panel-header">
+          <div><h3>本轮训练</h3><p id="local-run-status">正在读取训练进度…</p></div>
+          <div class="local-run-actions">
+            <label>回放场次<select id="local-run-record" disabled></select></label>
+            <button type="button" class="button primary" id="local-run-play" aria-expanded="false" aria-controls="local-run-viewer" disabled>播放完整回放</button>
+          </div>
+        </div>
+        <dl class="local-run-metrics" id="local-run-metrics" hidden>
+          <div><dt>最快完赛</dt><dd id="local-run-best">—</dd></div>
+          <div><dt>最近评估</dt><dd id="local-run-latest">—</dd></div>
+          <div><dt>近十场完赛中位数</dt><dd id="local-run-median">—</dd></div>
+        </dl>
+        <iframe class="local-run-viewer" id="local-run-viewer" title="本轮训练完整回放" referrerpolicy="no-referrer" hidden></iframe>
+      </section>
       <section class="track-hero"><div class="hero-map" id="hero-map"></div><div class="hero-title"><div class="eyebrow">当前赛道</div><h2 id="track-title">加载中</h2><p id="track-meta">正在连接 KartSim 资源</p><div id="track-admission" class="admission"></div></div><div class="hero-end"><span class="big-number" id="track-length">—</span><small>米 / 单圈路线长度</small></div></section>
       <div class="metrics"><div class="metric"><span>最佳完整比赛 <small>本赛道 · 同车型 / 圈数</small></span><strong id="metric-best">—<em>尚无完赛记录</em></strong></div><div class="metric"><span>评估完成率 <small id="metric-samples">等待评估</small></span><strong id="metric-rate">—</strong></div><div class="metric"><span>评估用时中位数 <small>仅统计完整比赛</small></span><strong id="metric-median">—</strong></div><div class="metric"><span>累计训练步数 <small id="metric-episodes">0 个回合</small></span><strong id="metric-steps">0<em>从第一次试跑开始</em></strong></div></div>
       <div class="training-grid">

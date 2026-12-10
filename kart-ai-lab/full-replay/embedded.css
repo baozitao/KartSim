@@ -1,0 +1,34 @@
+
+body.embed-mode #mechanic-hud {
+  left: auto;
+  bottom: 12px;
+  right: 12px;
+  width: 235px;
+  max-width: calc(100% - 24px);
+}
+
+body.embed-mode #mechanic-source,
+body.embed-mode #mechanic-hide,
+body.embed-mode .mechanic-legend,
+body.embed-mode .mechanic-main,
+body.embed-mode .mechanic-notes,
+body.embed-mode .mechanic-chip:not([data-kind="drift"]):not([data-kind="boost"]),
+body.embed-mode .mechanic-line:not(:has(#mechanic-drift-fill)) {
+  display: none;
+}
+
+@media (max-width: 540px) {
+  body.embed-mode footer {
+    grid-template-columns: repeat(4, auto) minmax(0, 1fr);
+    grid-template-areas: "play camera sound keys speed" "timeline timeline timeline timeline timeline";
+    gap: 4px;
+    padding-inline: 6px;
+    height: 126px;
+  }
+
+  body.embed-mode.has-key-rail footer { height: 158px; }
+  body.embed-mode main { height: calc(100dvh - 126px); }
+  body.embed-mode.has-key-rail main { height: calc(100dvh - 158px); }
+  body.embed-mode #play, body.embed-mode #camera-play,
+  body.embed-mode #sound, body.embed-mode #keys-toggle { min-width: 0; }
+}
