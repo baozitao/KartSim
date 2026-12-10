@@ -1,0 +1,14 @@
+name: kartsim-full-replay
+
+services:
+  player:
+    image: kartsim-upstream-train:prepared-a8b2640
+    entrypoint: [python, /full-replay/serve.py]
+    network_mode: bridge
+    ports:
+      - '127.0.0.1:8792:8792'
+    volumes:
+      - .:/full-replay:ro
+      - ../../mirror:/opt/kartsim/kart-train/webclone/site:ro
+      - ../../docker-data/race-evidence/research-checkpoints/opus-54237746:/recordings:ro
+    restart: unless-stopped

@@ -1,0 +1,11 @@
+diff --git a/dashboard.py b/dashboard.py
+--- a/dashboard.py
++++ b/dashboard.py
+@@ -66,6 +66,7 @@ class Dashboard(BaseHTTPRequestHandler):
+         <h1>KartSim 训练</h1><p>{html.escape(stage)} · {html.escape(recent.get('hours', '0'))} 小时</p>
+         <p>模拟倍速 {speed:.0f}×</p>
+         <h2>最快 {f'{min(best)[0]:.3f} 秒' if best else '等待完整两圈'}</h2>
++        <p><a href="http://127.0.0.1:8792/">1:39.232 · 完整回放</a></p>
+         <p>最近评估 {html.escape(latest)}</p><p>近十场完赛中位数 {median}</p><ul>{links}</ul></html>""".encode()
+         self.send_response(200)
+         self.send_header("Content-Type", "text/html; charset=utf-8")
