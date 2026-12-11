@@ -371,7 +371,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const app = await createLabServer(); const port = Number(process.env.PORT || 8790);
     app.server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `端口 ${port} 已被占用。可设置 PORT=8791 后再启动。` : error.message); process.exitCode = 1; });
-    app.server.listen(port, '127.0.0.1', () => console.log(`Kart AI Lab 已启动：http://127.0.0.1:${port}\n按 Ctrl+C 保存并暂停所有训练。`));
+    app.server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Kart AI Lab 已启动：http://127.0.0.1:${port}\n按 Ctrl+C 保存并暂停所有训练。`));
     process.once('SIGINT', () => app.shutdown()); process.once('SIGTERM', () => app.shutdown());
   } catch (e) { console.error(`无法启动：${e.message}\n请确认旁边的 KartSim 目录和 client/node_modules 已安装。`); process.exitCode = 1; }
 }

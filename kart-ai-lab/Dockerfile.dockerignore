@@ -1,0 +1,15 @@
+*
+!client/
+client/*
+!client/package.json
+!client/package-lock.json
+!client/src/
+!kart-ai-lab/
+kart-ai-lab/*
+!kart-ai-lab/package.json
+!kart-ai-lab/package-lock.json
+!kart-ai-lab/src/
+!kart-ai-lab/public/
+!kart-ai-lab/scripts/
+!kart-ai-lab/tests/
+**/.DS_Store

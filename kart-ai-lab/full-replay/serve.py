@@ -73,6 +73,9 @@ def training_status():
 
 
 def build_player(target):
+    races = list(available_replays(recorded_races()))
+    if not races:
+        raise ValueError('没有找到含 KSV、动作、集气和复跑校验文件的完整回放')
     viewer = target / 'race-viewer'
     shutil.copytree(WEBCLONE / 'race-viewer', viewer)
     shutil.copytree(WEBCLONE / 'race', target / 'race')
@@ -133,7 +136,6 @@ def build_player(target):
                         str(actions), str(trace), str(proof), str(replay)], check=True)
         return server.make_handler(WEBCLONE.parent, bundle, replay)
 
-    races = list(available_replays(recorded_races()))
     first = next((race for race in races if race[0] == 'step2' and race[1] == DEFAULT_REPLAY), None)
     default = replay_handler(first or min(races, key=lambda race: race[2]))
 
