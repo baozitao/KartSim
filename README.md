@@ -10,6 +10,14 @@
 
 </div>
 
+## 本 fork · AI 训练工作台与完整回放
+
+[Kart AI Lab](kart-ai-lab/README.md) 的「本轮训练」集中显示训练阶段、用时、最快成绩和最近评估。选择有完整数据的场次后，可在同一页面播放 3D 回放，查看实时按键、实测集气槽、氮气库存和漂移胎印。
+
+![Kart AI Lab 同页回放，包含训练成绩、实时按键、集气槽和漂移胎印](kart-ai-lab/docs/images/workbench-full-replay.jpg)
+
+截图为本机运行的城镇高速公路两圈回放，完赛用时 **1:38.480**。Docker 启动与录像数据格式见[完整回放说明](kart-ai-lab/README.md#训练工作台内的-3d-完整回放)。
+
 > [!IMPORTANT]
 > **Join our Telegram group:** <https://t.me/+lWZjfJ3tg6MyNTBl>. Ask questions, report bugs, share ideas and follow updates.<br>
 > **加入 TG 交流群：** <https://t.me/+lWZjfJ3tg6MyNTBl>，提问、反馈问题、交流想法、获取更新。<br>

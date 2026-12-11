@@ -2,6 +2,45 @@
 
 独立训练项目，支持本地运行和按游戏账号隔离的线上运行，复用同仓库 `client/` 的车辆物理和 `mirror/` 的赛道资源。提供中文训练面板、PPO 神经网络训练、玩家录像学习、模型续训、原生 `.ksv` 导入导出，以及可填写自己 API Key 的训练教练。
 
+## 训练工作台内的 3D 完整回放
+
+在[本地训练工作台](http://127.0.0.1:8790/#local-run)顶部，选择「本轮训练」里的场次，点击「播放完整回放」。播放、暂停、跳转时间和切换场次都在原标签页完成。
+
+![城镇高速公路实测回放，左侧是实时按键，右下角是集气和氮气库存](docs/images/workbench-full-replay.jpg)
+
+- 车身位置和朝向来自 `.ksv`。胎印和漂移烟由 KartSim 的 3D 播放器根据录像里的漂移状态重绘。
+- 键位来自同局 AI 动作序列。截图中的 AI 每 32 毫秒决策一次，物理步长为 16 毫秒。
+- 集气槽与氮气库存来自逐次决策的复跑采样。播放前校验赛道、车型、完赛用时、动作序列和复跑签名。
+- 当前完整回放配置对应城镇高速公路、疾影迅、两圈计时。截图所用的训练录像、模型和日志保存在本机。
+
+### 用 Docker 启动
+
+在仓库根目录运行以下命令。首次构建需要下载 Git LFS 游戏资源和播放器所用的固定版本 KartSim 源码。
+
+```sh
+git lfs install
+git lfs pull
+KART_REPLAY_RECORDINGS=/absolute/path/to/recordings \
+  docker compose -f kart-ai-lab/full-replay/compose.yaml up -d --build
+```
+
+打开 `http://127.0.0.1:8790/`。工作台和播放器都绑定本机，工作台数据保存在 Docker 卷中，录像目录以只读方式挂载。两项服务的重启策略均为 `unless-stopped`。
+
+指定的录像目录须有至少一局配对数据。下面用第 `01234` 轮举例，文件名中的成绩保留三位小数。
+
+```text
+recordings/
+├── telemetry-step2-01234.json
+└── recovery-runs/step2/
+    ├── progress.csv                  # 可选，显示训练时长和近期评估
+    ├── replay-proof-01234.json
+    └── records/
+        ├── 01234-100.000s.ksv
+        └── 01234-100.000s.ksv.actions.json
+```
+
+动作 JSON 包含 `actionMs`、`kart`、`track`、`elapsedMs`、`outcome` 和 `actions`。集气 JSON 的 `header` 指定 `telemetry` 列，至少包含 `elapsedMs`、`action`、`gauge` 和 `nitroBottles`。其中 `finishMs` 与原录像一致，`actionsSha256` 对应复跑校验文件中的 `a.sha256`。
+
 ## 在线使用
 
 入口：**https://kartweb.app/ai-lab/**。先在同一浏览器登录 **https://kartweb.app/**，再打开训练台；也可以在游戏「单人游戏 → 回放」点击 **AI 训练台**。登录过期时返回游戏重新登录，再刷新训练台。
